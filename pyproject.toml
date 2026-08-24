@@ -1,0 +1,69 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "janus-optuna"
+version = "0.1.0"
+description = "JANUS: a plug-and-play, training-free Optuna sampler that mines local Jacobian geometry to guide black-box optimization."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "Apache-2.0" }
+authors = [
+    { name = "Hongyuan Yu" },
+    { name = "Pufan Xu", email = "xpf22@mails.tsinghua.edu.cn" },
+    { name = "Jiaojiao Yi" },
+    { name = "Yiding Tian" },
+    { name = "Mingrui Sun" },
+    { name = "Jiayuan Lu" },
+    { name = "Changyuan Wen" },
+]
+keywords = [
+    "optuna",
+    "black-box optimization",
+    "CMA-ES",
+    "NSGA-II",
+    "Gauss-Newton",
+    "hyperparameter optimization",
+    "multi-objective optimization",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Scientific/Engineering :: Mathematics",
+]
+dependencies = [
+    "optuna>=3.0",
+    "numpy>=1.21",
+]
+
+[project.optional-dependencies]
+# Single-objective JanusSampler needs the evotorch/torch CMA-ES backend.
+so = [
+    "torch>=1.13",
+    "evotorch>=0.5",
+]
+examples = [
+    "torch>=1.13",
+    "evotorch>=0.5",
+]
+dev = [
+    "torch>=1.13",
+    "evotorch>=0.5",
+    "pytest>=7.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/hongyuanyu/JANUS"
+Repository = "https://github.com/hongyuanyu/JANUS"
+Issues = "https://github.com/hongyuanyu/JANUS/issues"
+
+[tool.setuptools]
+packages = ["janus_optuna"]

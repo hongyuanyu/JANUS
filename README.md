@@ -1,6 +1,10 @@
 # JANUS: Jacobian-Aligned Newton-Unified Search
 
+[![arXiv](https://img.shields.io/badge/arXiv-2608.22862-b31b1b.svg)](https://arxiv.org/abs/2608.22862)
+
 **JANUS is a plug-and-play, training-free sampler that mines local Jacobian geometry from the search trace to guide black-box optimization** — one Gauss–Newton Jacobian drives both exploitation and exploration, improving CMA-ES / NSGA-II hosts on BBOB, high-dimensional UAV path planning, and multi-objective tasks.
+
+📄 **Paper:** [arXiv:2608.22862](https://arxiv.org/abs/2608.22862)
 
 <p align="center">
   <img src="assets/method.png" alt="JANUS method overview" width="90%">
@@ -155,6 +159,7 @@ If you use JANUS, please cite:
   title   = {JANUS: Online Jacobian-Aligned Infill for Black-Box Optimization},
   author  = {Yu, Hongyuan and Xu, Pufan and Yi, Jiaojiao and Tian, Yiding and
              Sun, Mingrui and Lu, Jiayuan and Wen, Changyuan},
+  journal = {arXiv preprint arXiv:2608.22862},
   year    = {2026},
 }
 ```

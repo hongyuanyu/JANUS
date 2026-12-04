@@ -9,7 +9,7 @@ As in the single-objective case, exposing a per-trial residual/component vector
 via ``trial.set_user_attr("component_losses", [...])`` sharpens the local metric;
 otherwise a diagonal-quadratic scalar fallback is used.
 
-Requires only:  pip install janus-optuna
+From the repository root, install with ``pip install -e .``.
 """
 
 import numpy as np

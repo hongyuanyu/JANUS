@@ -5,12 +5,10 @@ host (evotorch backend) and, every few generations, injects a Gauss-Newton
 exploitation candidate plus inverse-curvature exploration candidates estimated
 from the recent evaluation trace.
 
-Optional but recommended: expose a residual/component vector per trial via
-``trial.set_user_attr("component_losses", [...])``. When present, JANUS estimates
-the local Jacobian directly from these residuals; otherwise it falls back to a
-local linear/quadratic fit on the recent window of scalar objective values.
+Record the per-coordinate squared errors in ``component_losses``. JANUS uses
+their square roots to estimate how the residuals vary with the parameters.
 
-Requires the optional backend:  pip install "janus-optuna[so]"
+From the repository root, install the optional backend with ``pip install -e ".[so]"``.
 """
 
 import numpy as np

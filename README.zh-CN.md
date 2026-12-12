@@ -1,4 +1,4 @@
-# JANUS · 面向 AI4Science 的黑箱优化工具
+# JANUS: Online Jacobian-Aligned Infill for Black-Box Optimization
 
 [![在 Colab 中运行悬臂梁设计示例](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/hongyuanyu/JANUS/blob/main/examples/beam_design.ipynb)
 [![OptunaHub 单目标](https://img.shields.io/badge/OptunaHub-CMA--ES-175199)](https://hub.optuna.org/samplers/janus/)
@@ -9,13 +9,13 @@
 
 JANUS 根据近期的试验结果估计局部雅可比矩阵，据此为 CMA-ES 或 NSGA-II 生成部分候选解。它无需离线训练，不依赖仿真模型的梯度，也不增加仿真次数。单目标和多目标采样器均可在 Optuna 中使用，已由 OptunaHub 收录。
 
-[![悬臂梁截面优化过程。青色点表示当前的帕累托前沿，橙色点表示目前找到的满足挠度要求的最轻方案。](assets/janus.gif)](examples/beam_design.ipynb)
+[快速上手](#快速上手) · [AI for Science](#ai-for-science) · [RSI 研究方向](#rsi-研究方向) · [对照实验](#复现对照实验) · [论文结果](#论文结果)
 
-**如何在满足刚度要求的前提下减轻悬臂梁的自重？**
+[![橙色为 JANUS + CMA-ES，青色为 CMA-ES。两种方法在同一参数空间中搜索，分别在第 81 次和第 357 次评估时达到目标精度。](assets/janus.gif)](examples/convergence.py)
 
-在这个示例中，梁的材料、长度和载荷均保持不变。设计时只调整矩形截面的宽度和高度，要求自由端挠度不超过原设计值。经过 300 次评估，JANUS 找到的方案比原设计**减重 28.8%，自由端挠度减小 22.7%**。
+**达到相同精度，JANUS + CMA-ES 用了 81 次评估，CMA-ES 用了 357 次。** 这是一个 10 维正则化最小二乘问题，目标是将函数值与理论最优值的差降到 0.001 以内。动图展示的是随机种子为 0 时的搜索过程。[查看 21 组对照实验](#单目标收敛对比)
 
-在 Notebook 中调整挠度上限，就能从已有结果中重新筛选方案，无需再次运行仿真。[运行示例](examples/beam_design.ipynb) · [查看对照实验](#复现对照实验)
+横轴和纵轴分别表示第 1 个和第 10 个参数的取值。小点代表已评估的候选解，大点代表两种方法各自找到的当前最优解。画面逐步放大，虚线交点标出理论最优解的位置。误差按全部 10 个参数计算。
 
 ## 快速上手
 
@@ -101,7 +101,11 @@ sampler = moo.JanusMooCmixSampler(seed=0)
 
 **结构优化**
 
-悬臂梁示例中，截面的宽度和高度分别可取原尺寸的 0.5 至 2 倍。按简化模型计算，在满足挠度要求的前提下，梁的理论最小质量约为原设计的 **63.0%**。这意味着理论上最多可减重 **37.0%**。本次搜索找到的方案减重 **28.8%**。[查看推导过程](examples/beam_design.ipynb)
+[![悬臂梁截面优化过程。青色点表示当前的帕累托前沿，橙色点表示目前找到的满足挠度要求的最轻方案。](assets/beam_design.gif)](examples/beam_design.ipynb)
+
+如何在满足刚度要求的前提下减轻悬臂梁的自重？保持材料、长度和载荷不变，只调整矩形截面的宽度和高度，两者均可取原尺寸的 0.5 至 2 倍。在自由端挠度不超过原设计值的条件下，这个简化模型的理论减重上限为 **37.0%**。
+
+经过 300 次评估，JANUS 找到的方案比原设计**减重 28.8%，自由端挠度减小 22.7%**。在 Notebook 中调整挠度上限，就能从已有结果中重新筛选方案。[运行示例](examples/beam_design.ipynb) · [查看对照实验](#悬臂梁设计对比)
 
 <details>
 <summary>材料科学、天文学和热物理中的 Optuna 应用</summary>
@@ -116,7 +120,33 @@ sampler = moo.JanusMooCmixSampler(seed=0)
 
 </details>
 
+## RSI 研究方向
+
+**JANUS 能否逐步提高给自己调参的能力？** 目前，JANUS 能根据已完成的试验调整后续的搜索方向。我们希望进一步研究递归自我改进（Recursive Self-Improvement，RSI），下面是一种实验设计。
+
+1. 用一个 `JanusMooCmixSampler` 为另一个同类采样器调参，调整 JANUS 生成候选解的概率（`cmix_prob`）和采样步长（`cmix_sigma`）。
+2. 在 ZDT 系列多目标测试问题上筛选参数。下一轮，让采用这组参数的采样器接手调参工作。
+3. 用未参与参数筛选的悬臂梁设计问题检验效果。让新旧两个版本分别从相同的初始配置出发，在相同的评估次数下完成调参。用多组随机种子重复实验，比较调参前后满足挠度要求的最轻方案能减重多少。[RSI 评估方法参考](https://arxiv.org/abs/2610.27610)
+
 ## 复现对照实验
+
+### 单目标收敛对比
+
+```bash
+python -m pip install ".[examples]"
+python -m examples.convergence
+```
+
+[脚本](examples/convergence.py)用 21 个随机种子（0 到 20）重复实验。每组中，两种方法使用相同的初始样本、参数范围和 CMA-ES 实现，各评估 400 次。基线关闭了 JANUS 的候选解替换功能。以下结果来自 CPU 环境，使用 Optuna 4.5.0、PyTorch 2.15.0 和 EvoTorch 0.6.1。
+
+| 方法 | 达到目标精度的组数 | 首次达标所需评估次数的中位数 |
+| --- | ---: | ---: |
+| JANUS + CMA-ES | 21/21 | 81 |
+| CMA-ES | 20/21 | 338 |
+
+按 21 组实验的中位数计算，在这个算例中使用 JANUS，达到同一精度所需的评估次数减少了 **76%**。计算中位数时，CMA-ES 未达标的那一组按超过 400 次处理。实际运行时间还取决于每次评估和生成候选解的耗时。
+
+### 悬臂梁设计对比
 
 ```bash
 python examples/beam_design.py --compare 10 --trials 300
@@ -133,7 +163,7 @@ python examples/beam_design.py --compare 10 --trials 300
 | NSGA-II | 0.69203 | 10/10 |
 | JANUS + NSGA-II | 0.68935 | 10/10 |
 
-两种算法找到的方案平均质量接近。逐组比较，JANUS + NSGA-II 在 3 组中找到了更轻的方案，NSGA-II 在 4 组中找到了更轻的方案，其余 3 组持平。首页动画展示的是随机种子为 0 时的结果，减重比例以原设计为基准。
+两种算法找到的方案平均质量接近。逐组比较，JANUS + NSGA-II 在 3 组中找到了更轻的方案，NSGA-II 在 4 组中找到了更轻的方案，其余 3 组持平。悬臂梁动图展示的是随机种子为 0 时的结果，减重比例以原设计为基准。
 
 ## 论文结果
 

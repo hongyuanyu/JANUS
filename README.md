@@ -1,4 +1,4 @@
-# JANUS · Black-Box Optimization for AI4Science
+# JANUS: Online Jacobian-Aligned Infill for Black-Box Optimization
 
 [![Open the beam design notebook in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/hongyuanyu/JANUS/blob/main/examples/beam_design.ipynb)
 [![OptunaHub single-objective sampler](https://img.shields.io/badge/OptunaHub-CMA--ES-175199)](https://hub.optuna.org/samplers/janus/)
@@ -6,15 +6,17 @@
 [![Paper](https://img.shields.io/badge/arXiv-2608.22862-b31b1b.svg)](https://arxiv.org/abs/2608.22862)
 [中文](README.zh-CN.md)
 
-**Fit physical models, calibrate simulations and explore design trade-offs without gradients.** JANUS estimates how individual errors respond to parameter changes across recent evaluations. It uses that information to propose new candidates within the existing evaluation budget of CMA-ES or NSGA-II, with no offline training.
+**JANUS uses past evaluations to decide where to search next.** It estimates how individual errors respond to parameter changes and proposes candidates within the existing evaluation budget of CMA-ES or NSGA-II. It requires no offline training or gradients from the objective.
 
 Both the single-objective and multi-objective samplers integrate with Optuna and are available on OptunaHub. [CMA-ES sampler](https://hub.optuna.org/samplers/janus/) · [NSGA-II sampler](https://hub.optuna.org/samplers/janus_moo/)
 
-[![JANUS searches 300 beam designs. Teal points trace the current Pareto front and orange marks the lightest design under the deflection limit.](assets/janus.gif)](examples/beam_design.ipynb)
+[Quick start](#quick-start) · [AI for Science](#ai-for-science) · [RSI research](#recursive-self-improvement-rsi) · [Results](#research-results) · [Method](#how-janus-works) · [Citation](#citation)
 
-**How can we reduce a cantilever’s mass without increasing tip deflection?** In this simplified model, JANUS varied the width and height of the beam’s cross-section. After 300 evaluations, the selected design had **28.8% less mass** and **22.7% less tip deflection** than the original beam. Change the deflection limit in the notebook and pick another design from the same run. [Open the worked example](examples/beam_design.ipynb) · [Compare against NSGA-II](#reproduce-the-comparison)
+[![JANUS + CMA-ES (orange) and the CMA-ES baseline (teal) search the same space. They reach the target after 81 and 357 evaluations respectively.](assets/janus.gif)](examples/convergence.py)
 
-[Quick start](#quick-start) · [AI for Science](#ai-for-science) · [Results](#research-results) · [Method](#how-janus-works) · [Citation](#citation)
+**JANUS + CMA-ES reached the target in 81 evaluations. CMA-ES alone took 357.** In this 10-dimensional regularized least-squares example, the target is a gap of at most 0.001 above the known minimum. The animation shows seed 0. [Compare results across 21 seeds](#single-objective-convergence)
+
+Each dot shows the first and tenth coordinates of a candidate. The larger dots mark each method’s best solution so far, scored using all ten parameters. The view zooms in on the known optimum at the intersection of the dashed lines.
 
 ## Quick start
 
@@ -103,7 +105,13 @@ For the registry's single-objective sampler, install `torch` and `evotorch` and 
 
 **Parameter inference.** Given five illustrative temperature readings, infer ambient temperature and a cooling time constant. A single simulation produces one squared error per timestamp. JANUS can use the full vector when selecting new parameters. [Cooling example](examples/cooling.py)
 
-**Inverse design.** Vary the width and height of a rectangular cantilever from 0.5 to 2 times their original values, keeping material, length and load fixed. For relative width $w$ and height $h$, relative mass is $wh$ and relative tip deflection is $1/(wh^3)$. With deflection capped at its original value, the minimum relative mass is $2^{-2/3}$. That gives a theoretical maximum mass reduction of **37.0%** in this model. The illustrated run achieved **28.8%**. [Design notebook](examples/beam_design.ipynb)
+**Inverse design.** How can we reduce a cantilever’s mass without increasing tip deflection?
+
+[![JANUS searches 300 beam designs. Teal points trace the current Pareto front and orange marks the lightest design under the deflection limit.](assets/beam_design.gif)](examples/beam_design.ipynb)
+
+Vary the width and height of a rectangular cantilever from 0.5 to 2 times their original values, keeping material, length and load fixed. For relative width $w$ and height $h$, relative mass is $wh$ and relative tip deflection is $1/(wh^3)$. With deflection capped at its original value, the minimum relative mass is $2^{-2/3}$. That gives a theoretical maximum mass reduction of **37.0%** in this model.
+
+After 300 evaluations, the selected design had **28.8% less mass** and **22.7% less tip deflection** than the original beam. Change the deflection limit in the notebook and pick another design from the same run. [Design notebook](examples/beam_design.ipynb) · [Compare against NSGA-II](#beam-design-comparison)
 
 <details>
 <summary>Published uses of Optuna and ideas for adapting JANUS</summary>
@@ -118,7 +126,33 @@ These studies used Optuna. The proposed JANUS objectives are starting points for
 
 </details>
 
+## Recursive self-improvement (RSI)
+
+**Can JANUS get better at tuning its own search strategy?** This is an open research question. The current samplers adapt to observations within a study. The proposed experiment tests whether an update also improves the sampler’s ability to tune the next generation.
+
+1. Use `JanusMooCmixSampler` to propose settings for another instance of itself. Vary how often JANUS proposes a candidate (`cmix_prob`) and how far it samples from the center (`cmix_sigma`).
+2. Evaluate the configurations on the ZDT multi-objective test suite. Use the selected configuration to run the **tuner** in the next round.
+3. Reserve the beam design problem for testing. Give the original and updated tuners the same starting configuration, paired seeds and equal evaluation budgets. Compare how much each tuner reduces the mass of the lightest feasible beam relative to the starting configuration. [Background on evaluating RSI](https://arxiv.org/abs/2610.27610)
+
 ## Reproduce the comparison
+
+### Single-objective convergence
+
+```bash
+python -m pip install ".[examples]"
+python -m examples.convergence
+```
+
+The [script](examples/convergence.py) runs seeds 0–20 and renders the scatter animation from seed 0. Each pair shares the same initial samples, bounds, CMA-ES implementation and budget of 400 evaluations per method. The baseline disables JANUS candidate replacement. These runs used Optuna 4.5.0, PyTorch 2.15.0 and EvoTorch 0.6.1 on CPU.
+
+| Method | Runs reaching the target | Median evaluations to reach it |
+| --- | ---: | ---: |
+| JANUS + CMA-ES | 21/21 | 81 |
+| CMA-ES | 20/21 | 338 |
+
+The baseline run that missed the target counts as taking more than 400 evaluations. On this problem, JANUS reduced the median number of objective evaluations by **76%**. Wall-clock time also depends on the cost of evaluating the objective and generating candidates.
+
+### Beam design comparison
 
 ```bash
 python examples/beam_design.py --compare 10 --trials 300
@@ -131,7 +165,7 @@ The script runs each sampler on seeds 0–9 with the same objective, bounds, pop
 | NSGA-II | 0.69203 | 10/10 |
 | JANUS + NSGA-II | 0.68935 | 10/10 |
 
-JANUS found a lighter design in **3** pairs, tied in **3** and found a heavier design in **4**. The means are close. This score describes one decision on the front. The animation shows seed 0 and compares the selected beam with the original section.
+JANUS found a lighter design in **3** pairs, tied in **3** and found a heavier design in **4**. The means are close. This score describes one decision on the front. The beam animation shows seed 0 and compares the selected beam with the original section.
 
 ## Research results
 

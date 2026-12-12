@@ -9,8 +9,11 @@ from optuna.distributions import FloatDistribution
 from optuna.distributions import IntDistribution
 from optuna.samplers import NSGAIISampler
 from optuna.search_space import IntersectionSearchSpace
+from optuna.study import StudyDirection
 from optuna.trial import FrozenTrial
 from optuna.trial import TrialState
+
+from janus_optuna._pareto import _nondominated_indices
 
 _EPS = 1e-12
 
@@ -70,23 +73,6 @@ def _fit_component_metric(X: np.ndarray, components: np.ndarray, ridge: float) -
     if not np.all(np.isfinite(metric)):
         return None
     return 0.5 * (metric + metric.T)
-
-
-def _nondominated_indices(values: np.ndarray) -> np.ndarray:
-    values = np.asarray(values, dtype=float)
-    finite = np.all(np.isfinite(values), axis=1)
-    idx = np.where(finite)[0]
-    if idx.size == 0:
-        return np.arange(values.shape[0])
-    vals = values[idx]
-    keep = np.ones(vals.shape[0], dtype=bool)
-    for i, point in enumerate(vals):
-        if not keep[i]:
-            continue
-        dominated = np.all(vals <= point, axis=1) & np.any(vals < point, axis=1)
-        dominated[i] = False
-        keep[dominated] = False
-    return idx[keep]
 
 
 def _crowding_like(values: np.ndarray) -> np.ndarray:
@@ -198,34 +184,33 @@ class JanusMooCmixSampler(NSGAIISampler):
         rows: list[list[float]] = []
         used_trials: list[FrozenTrial] = []
         components: list[list[float]] = []
-        has_components = True
         for completed in trials[-max(4, self._cmix_window):]:
-            if not all(name in completed.params for name in param_names):
+            if not np.isfinite(completed.values).all():
                 continue
             try:
-                rows.append([self._to_norm(completed.params[name], transforms[name]) for name in param_names])
-            except (TypeError, ValueError):
-                rows.pop()
+                row = [self._to_norm(completed.params[name], transforms[name]) for name in param_names]
+            except (KeyError, TypeError, ValueError):
                 continue
+            rows.append(row)
             used_trials.append(completed)
             component_value = completed.user_attrs.get(self._component_attr)
-            if component_value is None:
-                has_components = False
-            elif has_components:
+            if component_value is not None:
                 try:
-                    components.append([float(v) for v in component_value])
+                    vector = [float(v) for v in component_value]
                 except (TypeError, ValueError):
-                    has_components = False
+                    continue
+                if vector and (not components or len(vector) == len(components[0])):
+                    components.append(vector)
 
         if len(rows) < 4:
             return None
         X = np.asarray(rows, dtype=float)
         metric = None
-        if has_components and len(components) == len(rows):
+        if len(components) == len(rows):
             metric = _fit_component_metric(X, np.asarray(components, dtype=float), self._cmix_ridge)
             self._last_cmix_mode = "component_losses"
         if metric is None and self._scalar_fallback in ("diag_quadratic", "diagq", "quad"):
-            values = np.asarray([self._scalar_value(study, trial) for trial in used_trials], dtype=float)
+            values = self._losses(study, used_trials).mean(axis=1)
             metric = _fit_diag_quadratic_metric(X, values, self._cmix_ridge)
             self._last_cmix_mode = "diag_quadratic"
         if metric is None:
@@ -296,10 +281,13 @@ class JanusMooCmixSampler(NSGAIISampler):
             params[name] = value
         return params
 
-    def _scalar_value(self, study: optuna.study.Study, trial: FrozenTrial) -> float:
-        values = np.asarray(trial.values, dtype=float)
-        values = np.where(np.isfinite(values), values, 1.0)
-        return float(np.mean(values))
+    @staticmethod
+    def _losses(study: optuna.study.Study, trials: list[FrozenTrial]) -> np.ndarray:
+        values = np.array([trial.values for trial in trials], dtype=float)
+        for j, direction in enumerate(study.directions):
+            if direction == StudyDirection.MAXIMIZE:
+                values[:, j] *= -1
+        return values
 
     def _choose_center(
         self,
@@ -308,25 +296,15 @@ class JanusMooCmixSampler(NSGAIISampler):
         param_names: list[str],
         transforms: dict[str, dict[str, Any]],
     ) -> np.ndarray | None:
-        complete = [trial for trial in trials if all(name in trial.params for name in param_names)]
-        if not complete:
+        if not trials:
             return None
-        value_rows = [trial.values for trial in complete if trial.values is not None]
-        if len(value_rows) == len(complete) and value_rows:
-            values = np.asarray(value_rows, dtype=float)
-            front_idx = _nondominated_indices(values)
-            front = [complete[int(i)] for i in front_idx]
-            if len(front) > 1:
-                cd = _crowding_like(values[front_idx])
-                order = np.argsort(-cd, kind="mergesort")
-                top = [front[int(i)] for i in order[:max(1, min(5, len(front)))]]
-            else:
-                top = front
-        else:
-            top = []
-        if not top:
-            ranked = sorted(complete, key=lambda trial: self._scalar_value(study, trial))
-            top = ranked[:max(1, min(5, len(ranked)))]
+        values = self._losses(study, trials)
+        front_idx = _nondominated_indices(values)
+        if not front_idx.size:
+            return None
+        crowding = _crowding_like(values[front_idx])
+        order = np.argsort(-crowding, kind="mergesort")
+        top = [trials[i] for i in front_idx[order[:5]]]
         rows = [[self._to_norm(trial.params[name], transforms[name]) for name in param_names] for trial in top]
         return np.asarray(rows, dtype=float).mean(axis=0)
 

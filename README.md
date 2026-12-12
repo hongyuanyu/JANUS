@@ -1,4 +1,4 @@
-# JANUS · Black-box optimization for Optuna
+# JANUS · Black-Box Optimization for AI4Science
 
 [![Open the beam design notebook in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/hongyuanyu/JANUS/blob/main/examples/beam_design.ipynb)
 [![OptunaHub single-objective sampler](https://img.shields.io/badge/OptunaHub-CMA--ES-175199)](https://hub.optuna.org/samplers/janus/)
@@ -6,11 +6,13 @@
 [![Paper](https://img.shields.io/badge/arXiv-2608.22862-b31b1b.svg)](https://arxiv.org/abs/2608.22862)
 [中文](README.zh-CN.md)
 
-**Use the errors your simulator already computes to guide the next Optuna trials.** JANUS estimates local sensitivities from recent evaluations. It fits into the existing population budget of CMA-ES or NSGA-II and needs no offline training or simulator gradients.
+**Fit physical models, calibrate simulations and explore design trade-offs without gradients.** JANUS estimates how individual errors respond to parameter changes across recent evaluations. It uses that information to propose new candidates within the existing evaluation budget of CMA-ES or NSGA-II, with no offline training.
+
+Both the single-objective and multi-objective samplers integrate with Optuna and are available on OptunaHub. [CMA-ES sampler](https://hub.optuna.org/samplers/janus/) · [NSGA-II sampler](https://hub.optuna.org/samplers/janus_moo/)
 
 [![JANUS searches 300 beam designs. Teal points trace the current Pareto front and orange marks the lightest design under the deflection limit.](assets/janus.gif)](examples/beam_design.ipynb)
 
-**How much lighter can a beam be without bending more?** In this simplified model, a 300-trial run finds a section with **28.8% less mass** and **22.7% less tip deflection** than the original beam. Change the deflection limit in the notebook and pick another design from the same run. [Open the worked example](examples/beam_design.ipynb) · [Compare against NSGA-II](#reproduce-the-comparison)
+**How can we reduce a cantilever’s mass without increasing tip deflection?** In this simplified model, JANUS varied the width and height of the beam’s cross-section. After 300 evaluations, the selected design had **28.8% less mass** and **22.7% less tip deflection** than the original beam. Change the deflection limit in the notebook and pick another design from the same run. [Open the worked example](examples/beam_design.ipynb) · [Compare against NSGA-II](#reproduce-the-comparison)
 
 [Quick start](#quick-start) · [AI for Science](#ai-for-science) · [Results](#research-results) · [Method](#how-janus-works) · [Citation](#citation)
 
@@ -101,7 +103,7 @@ For the registry's single-objective sampler, install `torch` and `evotorch` and 
 
 **Parameter inference.** Given five illustrative temperature readings, infer ambient temperature and a cooling time constant. A single simulation produces one squared error per timestamp. JANUS can use the full vector when selecting new parameters. [Cooling example](examples/cooling.py)
 
-**Inverse design.** Set the width and height of a rectangular cantilever, keeping material, length and load fixed. Its relative mass scales as $wh$ and its relative tip deflection as $1/(wh^3)$. The notebook checks the search against the analytical minimum mass of $2^{-2/3}$ at the original deflection limit. [Design notebook](examples/beam_design.ipynb)
+**Inverse design.** Vary the width and height of a rectangular cantilever from 0.5 to 2 times their original values, keeping material, length and load fixed. For relative width $w$ and height $h$, relative mass is $wh$ and relative tip deflection is $1/(wh^3)$. With deflection capped at its original value, the minimum relative mass is $2^{-2/3}$. That gives a theoretical maximum mass reduction of **37.0%** in this model. The illustrated run achieved **28.8%**. [Design notebook](examples/beam_design.ipynb)
 
 <details>
 <summary>Published uses of Optuna and ideas for adapting JANUS</summary>

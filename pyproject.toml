@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "janus-optuna"
 version = "0.2.0"
-description = "Training-free Optuna samplers for scientific black-box optimization using online Jacobian estimates with CMA-ES and NSGA-II."
+description = "Black-box optimization for AI4Science with online Jacobian estimates and Optuna samplers for CMA-ES and NSGA-II."
 readme = "README.md"
 requires-python = ">=3.9"
 license = "Apache-2.0"
@@ -23,6 +23,7 @@ keywords = [
     "optuna",
     "OptunaHub",
     "AI for Science",
+    "AI4Science",
     "black-box optimization",
     "CMA-ES",
     "NSGA-II",

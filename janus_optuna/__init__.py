@@ -1,20 +1,16 @@
-"""JANUS: Jacobian-Aligned Newton-Unified Search for black-box optimization.
+"""JANUS: Jacobian-Aligned Newton-Unified Search for AI4Science.
 
-A plug-and-play, training-free Optuna sampler. JANUS estimates a local Jacobian
-from the recent evaluation trace and uses the *same* Jacobian for both a damped
-Gauss-Newton exploitation candidate and a trace-preserving exploration metric,
-handing a few extra geometry-guided candidates to the host optimizer without
-replacing its selection, survival, covariance adaptation, or step-size control.
+JANUS guides black-box optimization using recent evaluations of a scientific
+model or simulation. It estimates local sensitivities without simulator
+gradients or offline training. Two samplers integrate JANUS with Optuna.
 
 Exposes:
     JanusSampler          -- single-objective sampler (CMA-ES host, evotorch backend).
     JanusMooCmixSampler   -- multi-objective sampler (NSGA-II host).
 
-The single-objective ``JanusSampler`` requires the optional ``torch`` +
-``evotorch`` backend (``pip install "janus-optuna[so]"``). The multi-objective
-``JanusMooCmixSampler`` needs only optuna + numpy. Importing this package never
-fails if torch/evotorch are missing: accessing ``JanusSampler`` without them
-raises a clear ImportError at use time instead.
+The single-objective sampler requires PyTorch and EvoTorch. Install these
+from the repository root with ``python -m pip install ".[so]"``. The
+multi-objective sampler needs only Optuna and NumPy.
 """
 
 from janus_optuna.janus_moo_cmix import JanusMooCmixSampler

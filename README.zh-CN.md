@@ -1,42 +1,54 @@
-# JANUS · 用 Optuna 做科学计算与黑箱优化
+# JANUS · 面向 AI4Science 的黑箱优化工具
 
-[![在 Colab 运行梁设计示例](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/hongyuanyu/JANUS/blob/main/examples/beam_design.ipynb)
+[![在 Colab 中运行悬臂梁设计示例](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/hongyuanyu/JANUS/blob/main/examples/beam_design.ipynb)
 [![OptunaHub 单目标](https://img.shields.io/badge/OptunaHub-CMA--ES-175199)](https://hub.optuna.org/samplers/janus/)
 [![OptunaHub 多目标](https://img.shields.io/badge/OptunaHub-NSGA--II-175199)](https://hub.optuna.org/samplers/janus_moo/)
 [English](README.md) · [论文](https://arxiv.org/abs/2608.22862)
 
-**一次仿真得到的整条误差曲线，都可以用来决定下一组试验参数。** JANUS 从最近几次评估中估计局部雅可比矩阵，利用 CMA-ES 或 NSGA-II 已有的候选名额生成新解。它无需离线训练，也无需仿真器提供梯度。
+**JANUS 可用于物理参数反演、仿真模型校准和工程设计优化。** 以拟合冷却曲线为例，两组参数的均方误差可能相近，但一组在降温初期偏差较大，另一组在接近热平衡时偏差较大。保留每个观测点的误差，就能看出调整参数对曲线各段的影响。
 
-[![JANUS 逐步搜索 300 个梁截面，青色表示当前 Pareto 前沿，橙色表示满足挠度限制的最轻方案](assets/janus.gif)](examples/beam_design.ipynb)
+JANUS 根据近期的试验结果估计局部雅可比矩阵，据此为 CMA-ES 或 NSGA-II 生成部分候选解。它无需离线训练，不依赖仿真模型的梯度，也不增加仿真次数。单目标和多目标采样器均可在 Optuna 中使用，已由 OptunaHub 收录。
 
-**保持挠度上限不变，悬臂梁最多能轻多少？** 在简化模型的一次 300 次评估中，选出的截面比原始梁轻 **28.8%**，梁端挠度同时减少 **22.7%**。打开 Notebook，改变挠度上限，就能从同一批试验里选出其他方案。[运行示例](examples/beam_design.ipynb) · [查看对照结果](#复现对照实验)
+[![悬臂梁截面优化过程。青色点表示当前的帕累托前沿，橙色点表示目前找到的满足挠度要求的最轻方案。](assets/janus.gif)](examples/beam_design.ipynb)
+
+**如何在满足刚度要求的前提下减轻悬臂梁的自重？**
+
+在这个示例中，梁的材料、长度和载荷均保持不变。设计时只调整矩形截面的宽度和高度，要求自由端挠度不超过原设计值。经过 300 次评估，JANUS 找到的方案比原设计**减重 28.8%，自由端挠度减小 22.7%**。
+
+在 Notebook 中调整挠度上限，就能从已有结果中重新筛选方案，无需再次运行仿真。[运行示例](examples/beam_design.ipynb) · [查看对照实验](#复现对照实验)
 
 ## 快速上手
 
-在仓库根目录或解压后的源码包中运行以下命令。多目标版本仅需 Optuna 和 NumPy，CPU 即可运行。只安装库时，也可以在下载的 Wheel 所在目录执行 `python -m pip install janus_optuna-0.2.0-py3-none-any.whl`。
+在仓库根目录或解压后的源码目录中，根据要运行的示例选择安装方式。
+
+**多目标优化**只依赖 Optuna 和 NumPy。运行下面两条命令即可安装 JANUS 并在 CPU 上运行悬臂梁设计示例。
 
 ```bash
 python -m pip install .
 python examples/beam_design.py
 ```
 
-本地运行 Notebook 时，请安装 Matplotlib，再用 Jupyter 打开 [beam_design.ipynb](examples/beam_design.ipynb)。也可以在 Colab 中打开 Notebook，把 `janus_optuna-0.2.0.tar.gz` 源码包上传到运行时，再运行全部单元格。
-
-单目标版本使用 PyTorch 和 EvoTorch。以下示例从五个示意温度读数反推环境温度和冷却时间常数。
+**单目标优化**还需要 PyTorch 和 EvoTorch。下面的示例用五个时刻的温度数据拟合冷却曲线，估计环境温度和冷却时间常数。
 
 ```bash
 python -m pip install ".[so]"
 python examples/cooling.py
 ```
 
-| 手头的问题 | 调用方式 | 参考代码 |
+如果已下载 Wheel 安装包，可在文件所在目录执行 `python -m pip install janus_optuna-0.2.0-py3-none-any.whl` 安装基础版。
+
+要查看悬臂梁的优化过程，可以在本地安装 Matplotlib，用 Jupyter 打开示例。也可以在 Colab 中打开示例，将源码包 `janus_optuna-0.2.0.tar.gz` 上传至“文件”面板，再运行所有单元格。[悬臂梁设计 Notebook](examples/beam_design.ipynb)
+
+| 优化目标 | 采样器 | 示例 |
 | --- | --- | --- |
-| 最小化拟合误差或最大化一个分数 | `JanusSampler(seed=0)`，以 CMA-ES 为基础 | [冷却曲线](examples/cooling.py) · [平移球函数](examples/single_objective.py) |
-| 权衡多个指标，各自指定最大化或最小化 | `JanusMooCmixSampler(seed=0)`，以 NSGA-II 为基础 | [悬臂梁设计](examples/beam_design.py) · [ZDT1 风格测试](examples/multi_objective.py) |
+| 优化单个指标，例如使拟合误差最小 | `JanusSampler`（基于 CMA-ES） | [冷却曲线拟合](examples/cooling.py) · [平移球函数](examples/single_objective.py) |
+| 同时优化多个指标，例如减小梁的质量和挠度 | `JanusMooCmixSampler`（基于 NSGA-II） | [悬臂梁设计](examples/beam_design.py) · [基于 ZDT1 的测试问题](examples/multi_objective.py) |
 
 ### 接入自己的模型
 
-保留 Optuna 的 `trial.suggest_*` 和目标函数返回值，用 `sampler=` 传入采样器。下面用直线拟合示范。把预测公式换成你的仿真器，再替换观测值即可。
+如果已有 Optuna 目标函数，在调用 `optuna.create_study` 时通过 `sampler` 参数指定 JANUS 采样器即可。
+
+下面的示例用三个观测点拟合一条直线。目标函数返回均方误差，同时用 `component_losses` 记录每个点的残差平方。换用自己的模型时，按需修改待估参数、预测公式和观测数据。
 
 ```python
 import numpy as np
@@ -56,13 +68,17 @@ study.optimize(objective, n_trials=200)
 print(study.best_params, study.best_value)
 ```
 
-- **有分项误差**时，每次以固定顺序记录等长、非负、有限的损失向量。有正负号的残差先平方。只有总分时可省略 `component_losses`，本仓库版本会用历史分数拟合局部模型。
-- **有多个目标**时，返回元组，在 `directions` 中逐个指定方向，通过 `study.best_trials` 查看互不支配的方案。[混合方向示例](README.md#bring-your-own-objective)
-- **参数空间**至少需要两个跨试验共有的可变数值参数。单目标版本对其他参数使用独立采样。多目标版本在共有参数包含类别变量时，由 NSGA-II 生成候选解。
+- **分项损失**应为非负的有限数，每次试验记录的项数和顺序应保持一致。如果只有一个总分，可省略 `component_losses`，JANUS 会根据近期的目标函数值拟合局部模型。
+- **多目标优化**时，让目标函数返回元组，在 `directions` 中依次指定每个目标的优化方向。例如，`["minimize", "maximize"]` 表示第一个指标越小越好，第二个越大越好。优化结束后，用 `study.best_trials` 查看帕累托前沿上的方案。[完整示例](README.md#bring-your-own-objective)
+- **搜索空间**中至少要有两个参与优化的数值参数，在每次试验中都使用相同的名称和取值范围，JANUS 才能估计局部几何特征。单目标采样器对其余参数独立采样。多目标优化时，如果各次试验共有的参数中包含类别变量，则由 NSGA-II 生成候选解。
 
 ### 通过 OptunaHub 加载
 
-两个采样器均已被 OptunaHub 收录。注册表与本仓库分别发布。需要 **v0.2.0 的 Pareto 方向修复与单目标标量回退**时，请使用上面的仓库安装方式。[单目标条目](https://hub.optuna.org/samplers/janus/) · [多目标条目](https://hub.optuna.org/samplers/janus_moo/)
+OptunaHub 已收录两款 JANUS 采样器，版本可能与本仓库不同。[单目标采样器](https://hub.optuna.org/samplers/janus/) · [多目标采样器](https://hub.optuna.org/samplers/janus_moo/)
+
+本仓库的 **v0.2.0** 修正了帕累托支配关系的判断逻辑。即使目标函数只返回一个总分，单目标采样器也能利用历史数据指导下一次采样。如需这些改进，请按上文说明安装本仓库的版本。
+
+以下命令和代码演示如何从 OptunaHub 加载多目标采样器。
 
 ```bash
 python -m pip install optunahub optuna numpy
@@ -75,21 +91,26 @@ moo = optunahub.load_module(package="samplers/janus_moo")
 sampler = moo.JanusMooCmixSampler(seed=0)
 ```
 
-使用注册表中的单目标采样器时，还需安装 `torch` 和 `evotorch`，再加载 `optunahub.load_module(package="samplers/janus").JanusSampler`。
+如果要加载单目标采样器，请先安装 `torch` 和 `evotorch`，再调用 `optunahub.load_module(package="samplers/janus").JanusSampler` 获取采样器类。
 
 ## AI for Science
 
-- **物理参数反演**　冷却模型对每个观测时刻都产生一个误差。示例记录各时刻的误差平方，以均方误差作为目标。可以替换为光谱、传感器或其他时间序列观测。[冷却曲线拟合](examples/cooling.py)
-- **工程逆向设计**　固定材料、长度和载荷，改变矩形截面的宽度和高度。Notebook 同时估计相对质量和挠度，并用解析解检验结果。在原始挠度上限下，理论最小质量约为原始质量的 63%。[悬臂梁设计](examples/beam_design.ipynb)
+**物理参数反演**
+
+拟合冷却曲线时，可以按观测时刻记录温度残差的平方。同样的方法也适用于光谱拟合，按波长记录各点的残差平方即可。[冷却曲线拟合](examples/cooling.py)
+
+**结构优化**
+
+悬臂梁示例中，截面的宽度和高度分别可取原尺寸的 0.5 至 2 倍。按简化模型计算，在满足挠度要求的前提下，梁的理论最小质量约为原设计的 **63.0%**。这意味着理论上最多可减重 **37.0%**。本次搜索找到的方案减重 **28.8%**。[查看推导过程](examples/beam_design.ipynb)
 
 <details>
-<summary>使用 Optuna 的已发表研究，以及可以尝试的 JANUS 目标函数</summary>
+<summary>材料科学、天文学和热物理中的 Optuna 应用</summary>
 
-以下研究使用了 Optuna。最后一列是将 JANUS 用于同类问题的实验建议。
+以下研究使用了 Optuna。若要在同类问题中试用 JANUS，可以参考最后一列设置分项损失。
 
 | 方向 | 已发表的 Optuna 应用 | 可记录的分项损失 |
 | --- | --- | --- |
-| 材料科学 | [有机材料带隙预测](https://www.sciencedirect.com/science/article/abs/pii/S0927025623000575) | 同一组验证材料各自的带隙预测误差平方 |
+| 材料科学 | [有机材料带隙预测](https://www.sciencedirect.com/science/article/abs/pii/S0927025623000575) | 按材料记录带隙预测误差的平方 |
 | 天文学 | [PICZL 活动星系核红移估计](https://doi.org/10.1051/0004-6361/202452361) | 各红移区间的验证误差 |
 | 热物理 | [建筑温度与制冷需求预测](https://doi.org/10.1016/j.jobe.2025.114392) | 各时刻的温度残差平方 |
 
@@ -101,17 +122,27 @@ sampler = moo.JanusMooCmixSampler(seed=0)
 python examples/beam_design.py --compare 10 --trials 300
 ```
 
-两个采样器使用相同的目标函数、参数范围、种群大小 32 和种子 0–9，每组各评估 300 次。JANUS 在前 100 次试验后以 0.05 的概率替换候选解。评分取相对挠度不超过 1 的方案中最小的相对质量，越低越好。脚本逐对报告结果，并列出可行配对数。
+脚本使用 10 个随机种子（0 到 9），每个种子下分别运行一次 NSGA-II 和 JANUS + NSGA-II。两种算法使用相同的目标函数和参数范围，种群规模均为 32，每次运行评估 300 个候选解。从第 101 次评估开始，JANUS 以 5% 的概率替换 NSGA-II 生成的候选解。
 
-| Python 3.12 · Optuna 4.5.0 · NumPy 2.5.5 | 平均相对质量 | 找到可行解的次数 |
+每次运行结束后，从满足挠度要求的方案中选出最轻的一个。用它的质量除以原设计的质量，得到**相对质量**，数值越小越好。计算平均值时，只计入两种算法都找到可行解的实验组。
+
+实验环境为 Python 3.12、Optuna 4.5.0 和 NumPy 2.5.5。
+
+| 算法 | 平均相对质量 | 找到可行解的组数 |
 | --- | ---: | ---: |
 | NSGA-II | 0.69203 | 10/10 |
 | JANUS + NSGA-II | 0.68935 | 10/10 |
 
-JANUS 在 3 组中找到了更轻的方案，3 组持平，4 组更重。两者平均值接近。这个指标只考察指定挠度下的设计选择。首页动画使用种子 0，图中减重的比较对象是原始梁。
+两种算法找到的方案平均质量接近。逐组比较，JANUS + NSGA-II 在 3 组中找到了更轻的方案，NSGA-II 在 4 组中找到了更轻的方案，其余 3 组持平。首页动画展示的是随机种子为 0 时的结果，减重比例以原设计为基准。
 
 ## 论文结果
 
-在相同评估预算下，论文报告 JANUS 在 30、100、500 维 BBOB 上分别有 11、15、15 个函数优于 CMA-ES，测试函数共 16 个。1,135 维路径规划任务的平均代价较最强基线低 12.8%。在 38 个多目标任务中，SMS-EMOA / AGE-MOEA2 获得 12 项显著改善，论文未报告显著退化。这里的 Optuna 多目标实现使用 NSGA-II。[实验协议](https://arxiv.org/html/2608.22862v1#S5) · [结果图表](assets/results_dashboard.png) · [方法与参数](README.md#how-janus-works) · [引用](README.md#citation)
+论文比较了各算法在相同评估次数下的优化效果。[实验设置](https://arxiv.org/html/2608.22862v1#S5) · [结果图表](assets/results_dashboard.png)
+
+- **黑箱优化基准测试（BBOB）**覆盖 16 个测试函数。CMA-ES 加入 JANUS 后，在 30 维测试中有 11 个函数的平均误差下降，在 100 维和 500 维测试中均有 15 个。
+- **无人机路径规划**涉及 1,135 个决策变量。JANUS 的平均路径代价比表现最好的对照算法低 12.8%。
+- **多目标优化实验**分别将 JANUS 与 SMS-EMOA 和 AGE-MOEA2 结合。38 个任务中有 12 个任务的性能显著提升，未观察到性能显著下降的情况。本仓库的多目标采样器基于 NSGA-II。
+
+[算法原理与参数](README.md#how-janus-works) · [论文引用格式](README.md#citation)
 
 本仓库采用 Apache License 2.0。[许可证](LICENSE) · [声明](NOTICE)

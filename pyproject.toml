@@ -55,6 +55,7 @@ so = [
 ]
 examples = [
     "matplotlib>=3.7",
+    "pillow>=9.1",
     "torch>=1.13",
     "evotorch>=0.5",
 ]

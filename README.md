@@ -10,11 +10,11 @@
 
 Both the single-objective and multi-objective samplers integrate with Optuna and are available on OptunaHub. [CMA-ES sampler](https://hub.optuna.org/samplers/janus/) · [NSGA-II sampler](https://hub.optuna.org/samplers/janus_moo/)
 
-[Quick start](#quick-start) · [AI for Science](#ai-for-science) · [RSI research](#recursive-self-improvement-rsi) · [Results](#research-results) · [Method](#how-janus-works) · [Citation](#citation)
+[Quick start](#quick-start) · [3D search](#a-100-dimensional-search-in-3d) · [AI for Science](#ai-for-science) · [RSI research](#recursive-self-improvement-rsi) · [Results](#research-results) · [Method](#how-janus-works) · [Citation](#citation)
 
-[![JANUS + CMA-ES (orange) and the CMA-ES baseline (teal) search the same space. They reach the target after 81 and 357 evaluations respectively.](assets/janus.gif)](examples/convergence.py)
+[![JANUS (orange) and the CMA-ES baseline (teal) search the same space. They reach the target after 81 and 357 evaluations respectively.](assets/janus.gif)](examples/convergence.py)
 
-**JANUS + CMA-ES reached the target in 81 evaluations. CMA-ES alone took 357.** In this 10-dimensional regularized least-squares example, the target is a gap of at most 0.001 above the known minimum. The animation shows seed 0. [Compare results across 21 seeds](#single-objective-convergence)
+**JANUS reached the target in 81 evaluations. CMA-ES alone took 357.** In this 10-dimensional regularized least-squares example, the target is a gap of at most 0.001 above the known minimum. The animation shows seed 0. [Compare results across 21 seeds](#single-objective-convergence)
 
 Each dot shows the first and tenth coordinates of a candidate. The larger dots mark each method’s best solution so far, scored using all ten parameters. The view zooms in on the known optimum at the intersection of the dashed lines.
 
@@ -101,6 +101,36 @@ sampler = moo.JanusMooCmixSampler(seed=0)
 
 For the registry's single-objective sampler, install `torch` and `evotorch` and load `optunahub.load_module(package="samplers/janus").JanusSampler`.
 
+## A 100-dimensional search in 3D
+
+How many generations does it take to go from one candidate hitting the target to all 17? We expanded the least-squares problem from 10 to 100 parameters and started both methods with the same 17 samples. The blue path follows their shared best solution. Once they diverge, orange tracks JANUS and teal tracks CMA-ES alone.
+
+[![The rotating 3D paths appear beside the best objective gap, a grid of 100 parameter errors for each best solution, and the 17 candidates ranked by gap for each method.](assets/search_3d.gif)](examples/search_3d.py)
+
+The paths connect the best solutions found by the end of each generation. All three plots on the right use **all 100 dimensions**.
+
+- **When does each method first hit the target?** The top plot tracks the gap between the best objective value so far and the known minimum. In this run (seed 0), JANUS first reached a gap of 0.001 or less after **341 evaluations**. CMA-ES reached it after **2,523**.
+- **How many parameters are close to optimal?** Each tile in the middle represents one parameter of the best solution so far. It lights up when the parameter is within 0.01 of its optimal value. At generation 21, **91 of 100** tiles lit up for JANUS and **4** for CMA-ES.
+- **How many candidates meet the target this generation?** The bottom plot ranks each method’s 17 candidates from best to worst. Filled markers in the shaded band meet the target. JANUS had one hit at generation 21. Its first batch of 17 hits came **85 generations later**, at generation 106. [See how JANUS generates candidates](#how-janus-works)
+
+<details>
+<summary>How to read the projection and reproduce the animation</summary>
+
+The [example](examples/search_3d.py) runs 150 generations of 17 evaluations per method. After both runs finish, it scales the parameter errors so their squared norm equals the objective gap. It fits a single principal component analysis (PCA) to all 5,100 samples. The first three components explain 42.9% of the variance. The camera rotates around fixed axes.
+
+The blue sphere shows the projection of the target. A point can enter it while still missing the target in the other 97 directions. The dashed line in the top chart shows the actual threshold.
+
+Each parameter ranges from 0 to 1, so the grid tolerance of 0.01 spans 1% of its range. The grid updates whenever a new best solution appears, and the count can fall. The top and bottom plots both use an objective gap of 0.001 or less as the target. The bottom scale is linear below the dashed line and logarithmic above it. The known optimum is used only for analysis.
+
+```bash
+python -m pip install ".[examples]"
+python -m examples.search_3d
+```
+
+The layout draws on the visualizations in Architect Labs’ [Redwood](https://architectlabs.com/blog/redwood) and [Frostbite](https://architectlabs.com/blog/frostbite) articles.
+
+</details>
+
 ## AI for Science
 
 **Parameter inference.** Given five illustrative temperature readings, infer ambient temperature and a cooling time constant. A single simulation produces one squared error per timestamp. JANUS can use the full vector when selecting new parameters. [Cooling example](examples/cooling.py)
@@ -147,7 +177,7 @@ The [script](examples/convergence.py) runs seeds 0–20 and renders the scatter 
 
 | Method | Runs reaching the target | Median evaluations to reach it |
 | --- | ---: | ---: |
-| JANUS + CMA-ES | 21/21 | 81 |
+| JANUS | 21/21 | 81 |
 | CMA-ES | 20/21 | 338 |
 
 The baseline run that missed the target counts as taking more than 400 evaluations. On this problem, JANUS reduced the median number of objective evaluations by **76%**. Wall-clock time also depends on the cost of evaluating the objective and generating candidates.
@@ -182,7 +212,15 @@ The paper evaluates JANUS (Jacobian-Aligned Newton-Unified Search) with several 
 
 ## How JANUS works
 
-![JANUS estimates a Jacobian from past evaluations and uses it to generate candidates](assets/method.png)
+Watch generations 13–21 of the [100-dimensional search](#a-100-dimensional-search-in-3d). Each candidate fills in as it is evaluated. The matching marker appears on the right, where the dark line tracks the best result so far.
+
+[![A replay of JANUS fitting a Jacobian, generating candidates and returning their scores to the search history. The orange squares mark evaluations 205, 273 and 341.](assets/how_janus_works.gif)](examples/how_janus_works.py)
+
+JANUS refits the Jacobian in generations **13, 17 and 21**. In each of those generations, one orange square marks a refinement step, seven blue dots mark exploration samples and CMA-ES supplies the remaining nine candidates. Between fits, JANUS reuses the previous metric for exploration and CMA-ES supplies ten candidates. The budget stays at **17 evaluations per generation**.
+
+The replay pauses at each new fit and its first evaluation. In the residual heatmap, each tile averages 10 components across one generation. In the Jacobian heatmap, each tile shows the signed mean of a 10 × 10 block. The solver uses the full matrix.
+
+To regenerate the animation after installing the examples extra, run `python -m examples.how_janus_works`. [Replay script](examples/how_janus_works.py) · [Static diagram and equations](assets/method.png)
 
 1. **Estimate local sensitivity.** Fit a Jacobian $J$ over recent parameter vectors and their residuals. JANUS uses the square roots of consistent, nonnegative component losses. With only objective values, the default fallback is a linear fit for CMA-ES or a diagonal quadratic fit to direction-adjusted, scalarized values for NSGA-II.
 2. **Refine a candidate.** The CMA-ES sampler forms a damped Gauss–Newton step $\Delta = -(J^\top J + \lambda I)^{-1} J^\top s$, where $s$ is the residual vector. It bounds the step before inserting the candidate into the population.

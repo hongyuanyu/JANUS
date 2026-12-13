@@ -32,34 +32,34 @@ SEEDS = range(21)
 BUDGET = 400
 TARGET = 1e-3
 STARTUP = 10
-METHODS = ("JANUS + CMA-ES", "CMA-ES baseline")
+METHODS = ("JANUS", "CMA-ES baseline")
 COLORS = ("#FFC36B", "#46E1CB")
 BG, TEXT, MUTED = "#091B2C", "#F6FAFE", "#A9BFD2"
 
 
-def objective(trial: optuna.Trial) -> float:
-    x = np.array([trial.suggest_float(f"x{i}", 0.0, 1.0) for i in range(len(WEIGHTS))])
-    losses = np.concatenate([WEIGHTS * (1 - x) ** 2, x ** 2])
+def objective(trial: optuna.Trial, weights=WEIGHTS) -> float:
+    x = np.array([trial.suggest_float(f"x{i}", 0.0, 1.0) for i in range(len(weights))])
+    losses = np.concatenate([weights * (1 - x) ** 2, x ** 2])
     trial.set_user_attr("component_losses", losses.tolist())
     return float(losses.sum() / len(x))
 
 
-def run(seed: int, *, baseline: bool):
+def run(seed: int, *, baseline: bool, weights=WEIGHTS, budget=BUDGET, startup=STARTUP):
     # Use one CMA-ES implementation for both arms. Delaying the first fit
     # past the budget disables both types of JANUS candidate replacement.
-    options = dict(gn_window=BUDGET + 1, fuse_start=BUDGET + 1) if baseline else {}
-    sampler = JanusSampler(seed=seed, n_startup_trials=STARTUP, **options)
+    options = dict(gn_window=budget + 1, fuse_start=budget + 1) if baseline else {}
+    sampler = JanusSampler(seed=seed, n_startup_trials=startup, **options)
     study = optuna.create_study(sampler=sampler, direction="minimize")
-    study.optimize(objective, n_trials=BUDGET)
+    study.optimize(lambda trial: objective(trial, weights), n_trials=budget)
     optimizer = sampler.optimizer_dict[0]
     if baseline and (optimizer._n_injected or optimizer._n_cmix):
         raise RuntimeError("Unexpected candidate injection in the CMA-ES baseline")
     if not baseline and not optimizer._n_injected:
         raise RuntimeError("JANUS generated no Gauss-Newton candidates")
     trials = study.get_trials(deepcopy=False)
-    points = np.array([[t.params[f"x{i}"] for i in range(len(WEIGHTS))] for t in trials])
+    points = np.array([[t.params[f"x{i}"] for i in range(len(weights))] for t in trials])
     best = np.minimum.accumulate([trial.value for trial in trials])
-    return best - np.mean(WEIGHTS / (1 + WEIGHTS)), points
+    return best - np.mean(weights / (1 + weights)), points
 
 
 def benchmark():

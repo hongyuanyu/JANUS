@@ -163,11 +163,11 @@ python -m examples.convergence
 
 ### 当一个变量只能取整数
 
-如果多个候选点取整后落在同一个整数上，搜索还能继续吗？在这次 [SphereInt](https://github.com/EvoConJP/CMA-ES_with_Margin#demonstration) 实验里，原始 CMA-ES 停在了 1。CMA-ES with Margin 在第 6 代首次采到 0，JANUS 在第 10 代首次采到 0。
+在 [SphereInt](https://github.com/EvoConJP/CMA-ES_with_Margin#demonstration) 上，两种方法的前 48 个采样点完全相同。动图展示的是随机种子为 1 的一次实验。CMA-ES 的整数变量最终停在了 1，JANUS 在第 10 代首次采到了 0。
 
-[![从左到右分别是 CMA-ES、CMA-ES with Margin 和 JANUS。空心圆表示取整前的样本，实心圆表示实际评估的点。](assets/sphere-int.gif)](assets/sphere-int.gif)
+[![左侧为 CMA-ES，右侧为 JANUS。空心圆表示取整前的样本，实心圆表示实际评估的点。](assets/sphere-int.gif)](assets/sphere-int.gif)
 
-动图展示随机种子为 1 的一次实验。每次运行评估 180 个候选点，以损失值不超过 10⁻⁴ 为达标条件。**20 组配对实验中，原始 CMA-ES 达标 12 组，CMA-ES with Margin 达标 20 组，JANUS 达标 16 组。** 这里用的是[连续变量版 JANUS](https://github.com/CyberAgentAILab/cmaes/pull/237)，由目标函数负责取整并返回残差 `(x, round(z))`。虚线椭圆只表示底层高斯采样分布。
+每次运行评估 180 个候选点，以损失值不超过 10⁻⁴ 为达标条件。**20 组配对实验中，JANUS 达标 16 组，CMA-ES 达标 12 组。** 这里使用[连续变量版 JANUS](https://github.com/CyberAgentAILab/cmaes/pull/237)，由目标函数对第二个变量取整并返回残差 `(x, round(z))`。虚线椭圆表示 CMA-ES 的高斯采样分布。
 
 [复现实验](examples/sphere_int.py) · [查看各组数据](assets/sphere-int-seeds.csv)
 

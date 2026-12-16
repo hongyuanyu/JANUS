@@ -176,11 +176,11 @@ The run that missed the target counts as taking more than 400 evaluations. Wall-
 
 ### Search with an integer variable
 
-What happens when several samples round to the same integer? On [SphereInt](https://github.com/EvoConJP/CMA-ES_with_Margin#demonstration), CMA-ES gets stuck at 1 in this run. CMA-ES with Margin first samples 0 in generation 6 and JANUS in generation 10.
+On [SphereInt](https://github.com/EvoConJP/CMA-ES_with_Margin#demonstration), both methods start with the same 48 samples. In the replay (seed 1), the integer coordinate settles at 1 for CMA-ES. JANUS first samples 0 in generation 10.
 
-[![CMA-ES, CMA-ES with Margin and JANUS on SphereInt. Open circles show proposals before rounding and filled circles mark evaluated points.](assets/sphere-int.gif)](assets/sphere-int.gif)
+[![CMA-ES on the left and JANUS on the right. Open circles show proposals before rounding and filled circles mark evaluated points.](assets/sphere-int.gif)](assets/sphere-int.gif)
 
-Across **20 paired seeds**, CMA-ES reached a loss of 1e-4 or less in **12** runs, CMA-ES with Margin in **20**, and JANUS in **16**. Each run used 180 evaluations. The replay shows seed 1. The continuous [JANUS wrapper](https://github.com/CyberAgentAILab/cmaes/pull/237) receives the residuals `(x, round(z))`. Rounding happens in the objective. The dashed ellipse represents the underlying Gaussian only.
+With 180 evaluations per run, **JANUS reached a loss of 1e-4 or less in 16 of 20 paired runs, compared with 12 for CMA-ES.** The objective rounds the second coordinate and returns the residuals `(x, round(z))` to the continuous [JANUS wrapper](https://github.com/CyberAgentAILab/cmaes/pull/237). The dashed ellipse shows the underlying CMA-ES Gaussian.
 
 [Reproduce the comparison](examples/sphere_int.py) · [Results by seed](assets/sphere-int-seeds.csv)
 

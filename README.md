@@ -174,6 +174,27 @@ The run that missed the target counts as taking more than 400 evaluations. Wall-
 
 </details>
 
+### Search with an integer variable
+
+What happens when several samples round to the same integer? On [SphereInt](https://github.com/EvoConJP/CMA-ES_with_Margin#demonstration), CMA-ES gets stuck at 1 in this run. CMA-ES with Margin first samples 0 in generation 6 and JANUS in generation 10.
+
+[![CMA-ES, CMA-ES with Margin and JANUS on SphereInt. Open circles show proposals before rounding and filled circles mark evaluated points.](assets/sphere-int.gif)](assets/sphere-int.gif)
+
+Across **20 paired seeds**, CMA-ES reached a loss of 1e-4 or less in **12** runs, CMA-ES with Margin in **20**, and JANUS in **16**. Each run used 180 evaluations. The replay shows seed 1. The continuous [JANUS wrapper](https://github.com/CyberAgentAILab/cmaes/pull/237) receives the residuals `(x, round(z))`. Rounding happens in the objective. The dashed ellipse represents the underlying Gaussian only.
+
+[Reproduce the comparison](examples/sphere_int.py) · [Results by seed](assets/sphere-int-seeds.csv)
+
+### Curve fitting with pycma and cmaes
+
+How many evaluations does it take to recover the amplitude and rate of an exponential decay? These two proposed integrations use nine residuals per evaluation. In each replay, blue is the library's native CMA-ES and orange is JANUS. Select a replay to enlarge it.
+
+| [pycma · PR #404](https://github.com/CMA-ES/pycma/pull/404) | [cmaes · PR #237](https://github.com/CyberAgentAILab/cmaes/pull/237) |
+| --- | --- |
+| [![pycma search and median best loss for an exponential decay fit](assets/pycma-decay.gif)](assets/pycma-decay.gif) | [![cmaes search and median best loss for an exponential decay fit](assets/cmaes-decay.gif)](assets/cmaes-decay.gif) |
+| CMA-ES **240** · JANUS **205** evaluations | CMA-ES **255** · JANUS **210** evaluations |
+
+The scatter plots follow seed 1. The counts are medians over 20 paired seeds, measured at the end of the first generation with a sum of squared residuals at or below 1e-6. All runs reached this target within 300 evaluations.
+
 ### Paper benchmarks
 
 The [paper](https://arxiv.org/html/2608.22862v1#S5) evaluates JANUS (Jacobian-Aligned Newton-Unified Search) with several host optimizers at equal evaluation budgets.

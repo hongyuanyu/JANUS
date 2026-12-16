@@ -161,6 +161,27 @@ python -m examples.convergence
 
 </details>
 
+### 当一个变量只能取整数
+
+如果多个候选点取整后落在同一个整数上，搜索还能继续吗？在这次 [SphereInt](https://github.com/EvoConJP/CMA-ES_with_Margin#demonstration) 实验里，原始 CMA-ES 停在了 1。CMA-ES with Margin 在第 6 代首次采到 0，JANUS 在第 10 代首次采到 0。
+
+[![从左到右分别是 CMA-ES、CMA-ES with Margin 和 JANUS。空心圆表示取整前的样本，实心圆表示实际评估的点。](assets/sphere-int.gif)](assets/sphere-int.gif)
+
+动图展示随机种子为 1 的一次实验。每次运行评估 180 个候选点，以损失值不超过 10⁻⁴ 为达标条件。**20 组配对实验中，原始 CMA-ES 达标 12 组，CMA-ES with Margin 达标 20 组，JANUS 达标 16 组。** 这里用的是[连续变量版 JANUS](https://github.com/CyberAgentAILab/cmaes/pull/237)，由目标函数负责取整并返回残差 `(x, round(z))`。虚线椭圆只表示底层高斯采样分布。
+
+[复现实验](examples/sphere_int.py) · [查看各组数据](assets/sphere-int-seeds.csv)
+
+### 用 pycma 和 cmaes 拟合指数衰减曲线
+
+给定 9 个观测值，需要多少次评估才能找到曲线的初始振幅和衰减率？我们分别为两个库开发了 JANUS 集成方案。蓝色表示各自库中的原生 CMA-ES，橙色表示 JANUS。点击动图可放大查看。
+
+| [pycma · PR #404](https://github.com/CMA-ES/pycma/pull/404) | [cmaes · PR #237](https://github.com/CyberAgentAILab/cmaes/pull/237) |
+| --- | --- |
+| [![pycma 拟合指数衰减曲线的搜索过程和误差变化](assets/pycma-decay.gif)](assets/pycma-decay.gif) | [![cmaes 拟合指数衰减曲线的搜索过程和误差变化](assets/cmaes-decay.gif)](assets/cmaes-decay.gif) |
+| CMA-ES **240** 次 · JANUS **205** 次 | CMA-ES **255** 次 · JANUS **210** 次 |
+
+散点图展示随机种子为 1 时的搜索过程。表中列出 20 组配对实验首次达标所需评估次数的中位数。每代结束时，若最优解的残差平方和不超过 10⁻⁶，则记为达标。所有实验均在 300 次评估内达标。
+
 ### 论文结果
 
 论文比较了各算法在相同评估次数下的优化效果。[实验设置](https://arxiv.org/html/2608.22862v1#S5) · [结果图表](assets/results_dashboard.png)

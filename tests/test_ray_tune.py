@@ -6,7 +6,7 @@ import pytest
 
 pytest.importorskip("pyarrow")
 pytest.importorskip("ray.tune")
-pytest.importorskip("evotorch")
+pytest.importorskip("cmaes")
 
 from ray import tune
 from ray.tune.search import ConcurrencyLimiter

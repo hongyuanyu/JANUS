@@ -5,16 +5,10 @@ the first 21 generations of the JANUS arm of examples.search_3d.
 """
 
 from dataclasses import dataclass
-import logging
-import os
 from pathlib import Path
-
-if __name__ == "__main__":
-    os.environ["CUDA_VISIBLE_DEVICES"] = ""
 
 import numpy as np
 import optuna
-import torch
 from matplotlib.colors import LinearSegmentedColormap, Normalize, SymLogNorm
 from matplotlib.patches import Circle, FancyBboxPatch
 
@@ -316,8 +310,6 @@ def draw(fig, replay_data, frame):
 
 def main():
     optuna.logging.set_verbosity(optuna.logging.WARNING)
-    logging.getLogger("evotorch.core").setLevel(logging.WARNING)
-    torch.set_num_threads(1)
     data = replay()
     output = Path("assets/how_janus_works.gif")
     save_animation(output, (WIDTH, HEIGHT), timeline(data[0]), lambda fig, f: draw(fig, data, f))

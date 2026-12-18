@@ -8,16 +8,10 @@ the square gives (1+w)*(x-w/(1+w))^2 + w/(1+w). The analytic minimum is
 only used to score the traces, never to generate or select candidates.
 """
 
-import logging
-import os
 from pathlib import Path
-
-if __name__ == "__main__":
-    os.environ["CUDA_VISIBLE_DEVICES"] = ""  # Reproduce the CPU experiment.
 
 import numpy as np
 import optuna
-import torch
 from matplotlib import font_manager
 from matplotlib.animation import PillowWriter
 from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -144,8 +138,6 @@ def draw(fig, positions, curves, count):
 
 def main():
     optuna.logging.set_verbosity(optuna.logging.WARNING)
-    logging.getLogger("evotorch.core").setLevel(logging.WARNING)
-    torch.set_num_threads(1)
     curves, positions = benchmark()
     # A miss sorts after every observed hit, without dropping that run.
     hits = (curves > TARGET).sum(axis=2) + 1

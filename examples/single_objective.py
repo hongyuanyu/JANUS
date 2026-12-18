@@ -1,7 +1,7 @@
 """Single-objective JANUS example.
 
 JanusSampler plugs into Optuna as a drop-in relative sampler. It uses a CMA-ES
-host (evotorch backend) and, every few generations, injects a Gauss-Newton
+host (cmaes backend) and, every few generations, injects a Gauss-Newton
 exploitation candidate plus inverse-curvature exploration candidates estimated
 from the recent evaluation trace.
 

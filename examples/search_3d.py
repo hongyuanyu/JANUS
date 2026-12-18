@@ -6,16 +6,10 @@ the trajectories while the axes and the projection stay fixed.
 """
 
 from dataclasses import dataclass
-import logging
-import os
 from pathlib import Path
-
-if __name__ == "__main__":
-    os.environ["CUDA_VISIBLE_DEVICES"] = ""
 
 import numpy as np
 import optuna
-import torch
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 from matplotlib.patches import Circle
@@ -307,8 +301,6 @@ def timeline(replay):
 
 def main():
     optuna.logging.set_verbosity(optuna.logging.WARNING)
-    logging.getLogger("evotorch.core").setLevel(logging.WARNING)
-    torch.set_num_threads(1)
     replay = analyze(*benchmark())
     print(f"Three PCs capture {replay.variance:.1%} of pooled variance")
     for name, curve in zip(NAMES, replay.gaps):

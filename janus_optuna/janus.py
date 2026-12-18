@@ -1,5 +1,5 @@
 """
-JANUS sampler (evotorch backend).
+JANUS sampler with the NumPy-based cmaes backend.
 
 Unified Gauss-Newton metric framework: ONE estimated Jacobian J drives BOTH
 halves of the search.
@@ -34,10 +34,7 @@ from optuna.trial import TrialState
 from janus_optuna._pareto import _nondominated_indices
 
 try:
-    import torch
-    from evotorch import Problem
-    from evotorch.algorithms import CMAES
-    from evotorch.algorithms.cmaes import _h_sig
+    from janus_optuna._cma import JanusCMA
 except ImportError as error:
     _backend_error = error
 else:
@@ -277,7 +274,7 @@ class JanusSampler(BaseSampler):
                  verbose=False):
         if _backend_error is not None:
             raise ImportError(
-                "JanusSampler needs torch and evotorch. Install the 'so' extra "
+                "JanusSampler needs cmaes. Install the 'so' extra "
                 "with pip install '.[so]' from the repository root."
             ) from _backend_error
         if n_jobs < 1 or fuse_every < 1:
@@ -407,7 +404,6 @@ class _JanusOptimizer:
         self._cmix_candidate_frac = float(cmix_candidate_frac)
         self._cmix_candidate_center = str(cmix_candidate_center or "mean").lower()
         self._cmix_candidate_cov = str(cmix_candidate_cov or "metric").lower()
-        self._device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self._rng = np.random.default_rng(int(seed) % (2 ** 32 - 1))
         self._archive_cursor = 0
 
@@ -425,29 +421,21 @@ class _JanusOptimizer:
 
         lo = np.array([self._param_transforms[n]['low'] for n in self._param_names], float)
         hi = np.array([self._param_transforms[n]['high'] for n in self._param_names], float)
-        self._lo_t = torch.tensor(lo, dtype=torch.float, device=self._device)
-        self._hi_t = torch.tensor(hi, dtype=torch.float, device=self._device)
-        self._lo_np = lo; self._hi_np = hi
-        init_mean = (self._lo_t + self._hi_t) / 2.0
+        self._lo_np, self._hi_np = lo, hi
+        init_mean = (lo + hi) / 2.0
         if x0 is not None:
             for i, name in enumerate(self._param_names):
                 if name in x0:
                     init_mean[i] = float(self._to_cma(name, x0[name]))
-        stdev_init = max(float(((self._hi_t - self._lo_t) / 6.0).min().item()), _EPS)
-        if sigma0 is not None:
-            stdev_init = float(sigma0)
-
-        # EvoTorch also draws a global random scalar for its vmap helpers.
-        # Keep those draws out of the objective's random stream.
-        self._rng_devices = [self._device] if self._device.type == "cuda" else []
-        with torch.random.fork_rng(devices=self._rng_devices):
-            self._problem = Problem("min", objective_func=None,
-                                    initial_bounds=(self._lo_t, self._hi_t),
-                                    solution_length=d, device=self._device,
-                                    seed=int(seed) % (2 ** 31 - 1))
-            self._es = CMAES(self._problem, stdev_init=stdev_init,
-                             center_init=init_mean,
-                             popsize=self._popsize, limit_C_decomposition=True)
+        stdev_init = max(float((hi - lo).min()) / 6.0, _EPS) if sigma0 is None else float(sigma0)
+        self._es = JanusCMA(
+            mean=init_mean,
+            sigma=stdev_init,
+            population_size=self._popsize,
+            seed=int(seed) % (2**32 - 1),
+            bounds=np.column_stack((lo, hi)),
+            n_max_resampling=0,  # Keep the original clip-at-bounds policy.
+        )
 
         self._generation = 0
         self._pending_xs = None
@@ -634,7 +622,7 @@ class _JanusOptimizer:
             self._cmix_fail += 1
             return None
         eigvals = np.maximum(eigvals, 1e-12)
-        C = self._es.C.detach().cpu().numpy().astype(np.float64)
+        C = self._es.covariance
         trC = float(np.trace(C))
         trM = float(np.sum(eigvals))
         if trC <= 0.0 or trM <= 0.0 or not np.isfinite(trC):
@@ -699,19 +687,19 @@ class _JanusOptimizer:
                     samples.append(np.asarray(center, dtype=np.float64) + eigvecs @ noise)
                 samples = np.clip(np.asarray(samples, dtype=np.float64), self._lo_np[None, :], self._hi_np[None, :])
                 self._n_cmix += int(samples.shape[0])
-                return torch.tensor(samples, dtype=torch.float, device=self._device)
+                return samples
         if self._cmix_candidate_center == "best" and self._win_x:
             center = np.array(self._win_x[int(np.argmin(self._win_f))], float)
         elif self._cmix_candidate_center == "elite" and elite_np is not None:
             center = np.asarray(elite_np, float)
         else:
-            center = self._es.m.detach().cpu().numpy().astype(np.float64)
+            center = self._es.mean
         scale = float(self._es.sigma)
         noise = self._rng.standard_normal((count, self._d)) * np.sqrt(eigvals)[None, :]
         samples = center[None, :] + scale * (noise @ eigvecs.T)
         samples = np.clip(samples, self._lo_np[None, :], self._hi_np[None, :])
         self._n_cmix += int(samples.shape[0])
-        return torch.tensor(samples, dtype=torch.float, device=self._device)
+        return samples
 
     def _cmix_shape_C(self):
         w = self._cmix_w_eff
@@ -728,7 +716,7 @@ class _JanusOptimizer:
             return
         T = 0.5 * (T + T.T)
         es = self._es
-        C = es.C.detach().cpu().numpy().astype(np.float64)
+        C = es.covariance
         trC = float(np.trace(C)); trT = float(np.trace(T))
         if trT <= 1e-30 or not np.isfinite(trC):
             self._cmix_fail += 1
@@ -736,29 +724,16 @@ class _JanusOptimizer:
         Tn = T * (trC / trT)
         C_new = (1.0 - w) * C + w * Tn
         C_new = 0.5 * (C_new + C_new.T)
-        es.C = torch.tensor(C_new, dtype=es.C.dtype, device=self._device)
-        self._safe_decompose()
+        es.covariance = C_new
         self._n_cmix += 1
 
     def _bounded_elite(self, fused_np):
         es = self._es
-        x_e = torch.tensor(fused_np, dtype=torch.float, device=self._device)
-        y = (x_e - es.m) / es.sigma
-        if es.separable:
-            z = y / es.A
-        else:
-            z = torch.linalg.solve_triangular(es.A, y.unsqueeze(1), upper=False).squeeze(1)
-        znorm = float(torch.linalg.norm(z))
+        displacement = fused_np - es.mean
+        norm = es.whitened_norm(displacement / max(es.sigma, _EPS))
         cap = self._kappa * self._sqrt_d
-        if znorm > cap and znorm > 1e-12:
-            z = z * (cap / znorm); self._last_clip = cap / znorm
-        else:
-            self._last_clip = 1.0
-        if es.separable:
-            x_new = es.m + es.sigma * (es.A * z)
-        else:
-            x_new = es.m + es.sigma * (es.A @ z)
-        return torch.clamp(x_new, self._lo_t, self._hi_t)
+        self._last_clip = cap / norm if norm > max(cap, 1e-12) else 1.0
+        return np.clip(es.mean + self._last_clip * displacement, self._lo_np, self._hi_np)
 
     def _update_es(self):
         self._harvest()
@@ -769,8 +744,7 @@ class _JanusOptimizer:
         numbers = sorted(self._unbatched)
         for start in range(0, len(numbers) - size + 1, size):
             batch = numbers[start : start + size]
-            xs, scores = zip(*(self._unbatched[n] for n in batch))
-            self._cma_tell(np.asarray(xs), np.asarray(scores))
+            self._es.tell([self._unbatched[n] for n in batch])
             for n in batch:
                 del self._unbatched[n]
             self._pending_xs = None
@@ -784,72 +758,19 @@ class _JanusOptimizer:
                       f"cmix_fail={self._cmix_fail}, pseudo={self._last_pseudo_mode}, "
                       f"pca_hit={self._pca_hits}, pca_fail={self._pca_fail}", flush=True)
 
-    def _cma_tell(self, xs_np, fitness_np):
-        es = self._es
-        xs = torch.tensor(xs_np, dtype=torch.float, device=self._device)
-        ys = (xs - es.m.unsqueeze(0)) / es.sigma
-        if es.separable:
-            zs = ys / es.A.unsqueeze(0)
-        else:
-            zs = torch.linalg.solve_triangular(es.A, ys.T, upper=False).T
-        fit = torch.tensor(fitness_np, dtype=torch.float, device=self._device)
-        indices = torch.argsort(fit)
-        ranks = torch.zeros_like(indices)
-        ranks[indices] = torch.arange(self._popsize, dtype=indices.dtype, device=indices.device)
-        assigned_weights = es.weights[ranks]
-        local_m_disp, shaped_m_disp = es.update_m(zs, ys, assigned_weights)
-        es.update_p_sigma(local_m_disp)
-        es.update_sigma()
-        h_sig = _h_sig(es.p_sigma, es.c_sigma, es._steps_count)
-        es.update_p_c(shaped_m_disp, h_sig)
-        es.update_C(zs, ys, assigned_weights, h_sig)
-        es._steps_count += 1
-        if es._steps_count % es.decompose_C_freq == 0:
-            self._safe_decompose()
-
-    def _safe_decompose(self):
-        es = self._es
-        try:
-            es.decompose_C(); return
-        except Exception:
-            pass
-        for jit in (1e-9, 1e-7, 1e-5, 1e-3, 1e-1):
-            try:
-                idx = torch.arange(self._d, device=self._device)
-                es.C[idx, idx] = es.C[idx, idx] + jit
-                es.decompose_C(); return
-            except Exception:
-                continue
-        es.C = torch.eye(self._d, device=self._device, dtype=es.C.dtype)
-        try:
-            es.decompose_C()
-        except Exception:
-            pass
-
     def _generate(self):
         elite = None
         if self._generation % self._fuse_every == 0:
             elite = self._assemble_gn()
             if self._cmix_mode == "reshape":
                 self._cmix_shape_C()
-        with torch.random.fork_rng(devices=self._rng_devices):
-            _zs, _ys, xs = self._es.sample_distribution()
-        xs = torch.clamp(xs, self._lo_t.unsqueeze(0), self._hi_t.unsqueeze(0))
-        if self._cmix_mode in ("candidates", "candidate"):
-            n_cand = int(round(self._popsize * self._cmix_candidate_frac))
-            n_cand = max(0, min(self._popsize - 1, n_cand))
-            cand = self._cmix_candidate_samples(n_cand, elite_np=elite)
-            if cand is not None and cand.shape[0] > 0:
-                xs[-cand.shape[0]:] = cand
-        elif self._cmix_mode in ("portfolio", "hybrid"):
-            tail_budget = self._popsize - 1
-            n_cand = int(round(self._popsize * self._cmix_candidate_frac))
-            n_cand = max(0, min(tail_budget, n_cand))
-            cursor = self._popsize
-            cand = self._cmix_candidate_samples(n_cand, elite_np=elite)
-            if cand is not None and cand.shape[0] > 0:
-                cursor -= cand.shape[0]
-                xs[cursor:cursor + cand.shape[0]] = cand
+        xs = np.array([self._es.ask() for _ in range(self._popsize)])
+        if self._cmix_mode in ("candidates", "candidate", "portfolio", "hybrid"):
+            count = round(self._popsize * self._cmix_candidate_frac)
+            count = max(0, min(self._popsize - 1, count))
+            candidates = self._cmix_candidate_samples(count, elite_np=elite)
+            if candidates is not None and len(candidates):
+                xs[-len(candidates):] = candidates
         if elite is not None:
             xs[0] = self._bounded_elite(elite)
             self._n_injected += 1
@@ -858,7 +779,7 @@ class _JanusOptimizer:
     def ask(self, idx):
         if self._pending_xs is None:
             self._generate()
-        x = self._pending_xs[idx % self._pending_xs.shape[0]].detach().cpu().numpy()
+        x = self._pending_xs[idx % self._popsize]
         if not np.all(np.isfinite(x)):
             self._cmix_fail += 1
             x = self._lo_np + self._rng.random(self._d) * (self._hi_np - self._lo_np)

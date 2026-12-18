@@ -21,8 +21,6 @@
 | --- | --- | --- | --- |
 | 多目标 | `python -m pip install .` | `JanusMooCmixSampler` | [悬臂梁设计](examples/beam_design.py) · [ZDT1](examples/multi_objective.py) |
 | 单目标 | `python -m pip install ".[so]"` | `JanusSampler` | [冷却曲线拟合](examples/cooling.py) · [平移球函数](examples/single_objective.py) |
-| Ray Tune | `python -m pip install ".[ray]"` | `JanusSearch` | [色卡校准](examples/ray_tune_residuals.py) · [残差用法](docs/residuals.zh-CN.md) |
-| pymoo | `python -m pip install ".[pymoo]"` | SMS-EMOA 的 ask/tell 示例 | [双光源校准](examples/pymoo_residuals.py) |
 
 多目标示例只需 Optuna 和 NumPy，运行 `python examples/beam_design.py` 即可。单目标示例还需要 PyTorch 和 EvoTorch，安装后运行 `python examples/cooling.py`。[查看两个示例的原理和结果](docs/ai-for-science.zh-CN.md)
 
@@ -40,16 +38,16 @@ def objective(trial):
     slope = trial.suggest_float("slope", -5.0, 5.0)
     offset = trial.suggest_float("offset", -2.0, 2.0)
     prediction = slope * np.array([0.0, 1.0, 2.0]) + offset
-    errors = prediction - np.array([1.0, 2.9, 5.1])
-    trial.set_user_attr("signed_residuals", errors.tolist())
-    return float((errors**2).mean())
+    errors = (prediction - np.array([1.0, 2.9, 5.1])) ** 2
+    trial.set_user_attr("component_losses", errors.tolist())
+    return float(errors.mean())
 
 study = optuna.create_study(direction="minimize", sampler=JanusSampler(seed=0))
 study.optimize(objective, n_trials=200)
 print(study.best_params, study.best_value)
 ```
 
-- **保留残差的正负号。** 预测值偏高 2 和偏低 2，平方损失都是 4。使用 `signed_residuals`，本仓库的单目标和多目标采样器都能区分这两种情况。每轮的项数和顺序应一致。如果只有非负的分项损失，可用 `component_losses`。[残差如何指导搜索](docs/residuals.zh-CN.md)
+- **分项损失**应为非负的有限数，项数和顺序在每次试验中保持一致。如果只有一个总分，可省略 `component_losses`，JANUS 会根据近期得分拟合局部模型。
 - **搜索空间**中至少要有两个参与优化的数值参数，在每次试验中使用相同的名称和取值范围。单目标采样器对其余参数独立采样。多目标优化时，如果各次试验共有的参数中包含类别变量，则由 NSGA-II 生成候选解。
 
 多目标优化时，让目标函数返回元组，在 `directions` 中依次指定每个指标的优化方向。下例同时最小化误差、最大化得分。

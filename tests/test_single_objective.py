@@ -3,12 +3,12 @@ import optuna
 import pytest
 
 from janus_optuna import JanusSampler
-from janus_optuna.janus import _JanusOptimizer, _backend_error
+from janus_optuna.janus import _backend_error, _JanusOptimizer
 
 
 @pytest.mark.skipif(_backend_error is None, reason="Backend is installed")
 def test_optional_backend_message():
-    with pytest.raises(ImportError, match="torch and evotorch"):
+    with pytest.raises(ImportError, match="needs cmaes"):
         JanusSampler()
 
 
@@ -25,8 +25,6 @@ def test_archive_uses_nondominated_residuals():
 @pytest.mark.skipif(_backend_error is not None, reason="Requires the so extra")
 @pytest.mark.parametrize("mode", ["components", "legacy", "scalar", "mixed", "signed", "switch"])
 def test_seeded_optimization(mode):
-    import torch
-
     def objective(trial):
         x = trial.suggest_float("x", -2, 2)
         y = trial.suggest_int("y", -3, 3)
@@ -52,10 +50,8 @@ def test_seeded_optimization(mode):
         assert optimizer._last_pseudo_mode == expected
         return [trial.params for trial in study.trials]
 
-    torch_state = torch.random.get_rng_state()
     numpy_state = np.random.get_state()
     first = run()
-    assert torch.equal(torch_state, torch.random.get_rng_state())
     assert np.array_equal(numpy_state[1], np.random.get_state()[1])
     assert first == run()
 
@@ -102,3 +98,36 @@ def test_completed_points_are_batched_once() -> None:
     assert not opt._unbatched
     assert len(opt._win_x) == 12
     assert all(t.params["x"] * 4 % 1 == 0 and t.params["y"] % 2 == 0 for t in study.trials)
+
+
+@pytest.mark.skipif(_backend_error is not None, reason="Requires the so extra")
+def test_numpy_cma_covariance_and_resume():
+    import pickle
+
+    from janus_optuna._cma import JanusCMA
+
+    es = JanusCMA(mean=np.zeros(2), sigma=1.0, seed=9)
+    assert es.whitened_norm(np.array([2.0, 0.0])) == pytest.approx(2.0)
+    es.covariance = np.diag([4.0, 1.0])
+    assert es.whitened_norm(np.array([2.0, 0.0])) == pytest.approx(1.0)
+    es.ask()
+    restored = pickle.loads(pickle.dumps(es))
+    for _ in range(3):
+        np.testing.assert_array_equal(restored.ask(), es.ask())
+
+
+@pytest.mark.skipif(_backend_error is not None, reason="Requires the so extra")
+def test_reshape_updates_the_numpy_cma_distribution():
+    def objective(trial):
+        x = trial.suggest_float("x", -2.0, 2.0)
+        y = trial.suggest_float("y", -2.0, 2.0)
+        trial.set_user_attr("signed_residuals", [x, 3 * y])
+        return x**2 + 9 * y**2
+
+    sampler = JanusSampler(seed=2, cmix_mode="reshape", fuse_start=6, fuse_every=1)
+    study = optuna.create_study(sampler=sampler)
+    study.optimize(objective, n_trials=24)
+    optimizer = sampler.optimizer_dict[0]
+    assert optimizer._n_cmix > 0
+    assert np.all(np.linalg.eigvalsh(optimizer._es.covariance) > 0)
+    assert all(-2 <= v <= 2 for trial in study.trials for v in trial.params.values())

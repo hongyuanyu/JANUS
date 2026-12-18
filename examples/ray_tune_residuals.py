@@ -7,7 +7,8 @@ searcher comparison without starting Ray, or without it to launch a Tuner.
 from __future__ import annotations
 
 import argparse
-import logging
+import csv
+from pathlib import Path
 
 import numpy as np
 import optuna
@@ -64,17 +65,27 @@ def main():
     parser.add_argument("--compare", action="store_true", help="Use the searcher API locally")
     parser.add_argument("--runs", type=int, default=10, help="Paired seeds for --compare")
     parser.add_argument("--trials", type=int, default=160)
+    parser.add_argument("--csv", type=Path, help="Save the paired runs from --compare")
     args = parser.parse_args()
     if args.trials < 1 or args.runs < 1:
         parser.error("Use positive values for trials and runs.")
+    if args.csv and not args.compare:
+        parser.error("--csv requires --compare.")
     optuna.logging.set_verbosity(optuna.logging.WARNING)
-    logging.getLogger("evotorch.core").setLevel(logging.WARNING)
     if args.compare:
         rows = []
         for seed in range(args.runs):
             scalar, signed = compare(seed, args.trials)
             rows.append((scalar, signed))
             print(f"seed={seed}  scalar={scalar:.6g}  signed={signed:.6g}")
+        if args.csv:
+            with args.csv.open("w", encoding="utf-8", newline="") as stream:
+                writer = csv.writer(stream, lineterminator="\n")
+                writer.writerow(
+                    ["seed", "trials_per_search", "scalar_best_loss", "signed_best_loss"]
+                )
+                for seed, (scalar, signed) in enumerate(rows):
+                    writer.writerow([seed, args.trials, scalar, signed])
         scalar, signed = np.median(rows, axis=0)
         print(
             f"Median best loss after {args.trials} trials: scalar={scalar:.6g} signed={signed:.6g}"

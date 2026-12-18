@@ -6,6 +6,8 @@
 
 ## Optuna
 
+在本分支的仓库根目录运行 `python -m pip install ".[so]"` 即可使用单目标采样器。基于 NumPy 的 `cmaes` 负责种群更新。多目标采样器只需运行 `python -m pip install .`。两者都能使用带符号残差。
+
 ```python
 r = (prediction - reference).ravel()
 trial.set_user_attr("signed_residuals", r.tolist())
@@ -18,11 +20,11 @@ return float((r**2).mean())
 
 ## Ray Tune 单目标调参
 
-如果已有环境安装了 PyTorch 2.16 或更高版本，建议在独立环境中运行。EvoTorch 0.6.1 导入时需要 `torch.jit.script`，[PyTorch 2.16 已移除这个接口](https://github.com/pytorch/pytorch/releases/tag/v2.16.0)。安装 Ray 扩展会选用兼容的 PyTorch 版本。pymoo 示例无需这两项依赖。
+本分支无需安装 PyTorch 或 EvoTorch。更换 CMA-ES 后端后，即使随机种子相同，搜索轨迹也会变化。旧后端的检查点与新后端不兼容，切换时请新建研究。首页动图使用的是[此前的实现](https://github.com/hongyuanyu/JANUS/tree/1bd04f8c233b4291ab9a955abcdda2d1552b54e2)。
 
 ```bash
 python -m pip install ".[ray]"
-python -m examples.ray_tune_residuals --compare --runs 10 --trials 160
+python -m examples.ray_tune_residuals --compare --runs 10 --trials 160 --csv ray-results.csv
 python -m examples.ray_tune_residuals --trials 160
 ```
 
@@ -40,7 +42,7 @@ tune.report({"loss": float(r @ r), "signed_residuals": r.tolist()})
 
 将 `search` 传给 `tune.TuneConfig(search_alg=search, ...)`。示例用 `ConcurrencyLimiter` 按种群分批提交。搜索器按试验 ID 匹配反馈，在 Optuna 结束试验前写入残差。带总分的最终报告若缺少残差、含有非有限值或长度改变，搜索器会发出警告，在 Optuna 内将该次试验标记为失败。Ray 的结果列表仍可能保留这次试验。使用 `points_to_evaluate` 重新评估初始点。只提供标量分数时可使用 Ray 原生的 `OptunaSearch`。
 
-**合成色卡对照。** 同一版 `JanusSampler`，同一组初始点，每组各 160 次评估，随机种子 0–9。最终最佳平方和的中位数从只传总分的 0.08386 降到带符号残差的 0.01272。10 组中后者全部更低。[逐组数据](../assets/ray-signed-vs-scalar.csv)
+**合成色卡对照。** 同一版 `JanusSampler` 和 cmaes 0.13.1，同一组初始点，每组各 160 次评估，随机种子 0–9。最终最佳平方和的中位数从只传总分的 0.10227 降到带符号残差的 0.00797。10 组中后者全部更低。[逐组数据](../assets/ray-signed-vs-scalar.csv)
 
 这是顺序调用搜索器的结果。另用 Ray 2.61.0 的本机双 CPU 实例验证了 50 次试验，逐个检查了参数、总分和 72 项残差。适配器用到了 Ray 的内部试验映射，升级 Ray 后应重跑 `tests/test_ray_tune.py`。残差会进入试验日志和检查点，建议只保留必要的汇总误差。
 

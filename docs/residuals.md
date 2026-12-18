@@ -6,6 +6,8 @@ A red channel target of 100 gives predictions of 98 and 102 the same squared err
 
 ## Optuna
 
+From this checkout, use `python -m pip install ".[so]"` for single-objective studies. The NumPy-based `cmaes` package supplies the population update. Multi-objective studies need only `python -m pip install .`. Both samplers can use the signed errors below.
+
 ```python
 r = (prediction - reference).ravel()
 trial.set_user_attr("signed_residuals", r.tolist())
@@ -16,11 +18,11 @@ Use a finite vector with fixed units, order and length. For color patches, order
 
 ## Ray Tune
 
-Use a separate environment if you already have PyTorch 2.16 or later. EvoTorch 0.6.1 imports `torch.jit.script`, [removed in PyTorch 2.16](https://github.com/pytorch/pytorch/releases/tag/v2.16.0). The Ray extra selects a compatible PyTorch version. The pymoo example needs neither package.
+This checkout needs neither PyTorch nor EvoTorch. The change of CMA-ES backend changes seeded trajectories. Start a new study if you have a checkpoint from the previous backend. The earlier homepage replays use the [previous implementation](https://github.com/hongyuanyu/JANUS/tree/1bd04f8c233b4291ab9a955abcdda2d1552b54e2).
 
 ```bash
 python -m pip install ".[ray]"
-python -m examples.ray_tune_residuals --compare --runs 10 --trials 160
+python -m examples.ray_tune_residuals --compare --runs 10 --trials 160 --csv ray-results.csv
 python -m examples.ray_tune_residuals --trials 160
 ```
 
@@ -38,7 +40,7 @@ tune.report({"loss": float(r @ r), "signed_residuals": r.tolist()})
 
 Use `search` as the `search_alg` in `tune.TuneConfig`. The example uses `ConcurrencyLimiter` to batch one population at a time. The adapter matches trial IDs and saves the vector before Optuna closes each trial. A scored report with a missing, nonfinite or incorrectly sized vector produces a warning and a failed Optuna trial. The Ray result grid can still contain that trial. Use `points_to_evaluate` to score initial points. For scalar-only trials use Ray's regular `OptunaSearch`.
 
-**Paired comparison.** Both searchers used the same `JanusSampler`, initial points and 160 evaluations per seed. Across seeds 0–9, median best sum of squares was 0.08386 with scalar feedback and 0.01272 with signed residuals. Signed feedback had lower loss in 10 of 10 pairs. [All runs](../assets/ray-signed-vs-scalar.csv)
+**Paired comparison.** Both searchers used the same `JanusSampler` with cmaes 0.13.1, initial points and 160 evaluations per seed. Across seeds 0–9, median best sum of squares was 0.10227 with scalar feedback and 0.00797 with signed residuals. Signed feedback had lower loss in 10 of 10 pairs. [All runs](../assets/ray-signed-vs-scalar.csv)
 
 Separately, a two-CPU local Ray 2.61.0 run verified the parameters, score and 72 residuals for each of 50 trials. The adapter uses Ray's internal trial mapping. Run `tests/test_ray_tune.py` when upgrading Ray. Residuals enter the logs and checkpoints, so report only the errors needed for calibration.
 

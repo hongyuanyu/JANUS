@@ -48,20 +48,22 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Single-objective JanusSampler needs the evotorch/torch CMA-ES backend.
+# JANUS uses covariance and RNG state from the 0.13 cmaes API.
 so = [
-    "torch>=1.13",
-    "evotorch>=0.5",
+    "cmaes>=0.13.1,<0.14",
 ]
+ray = [
+    "cmaes>=0.13.1,<0.14",
+    "ray[tune]>=2.61,<3",
+]
+pymoo = ["pymoo>=0.6.2,<0.7"]
 examples = [
     "matplotlib>=3.7",
     "pillow>=9.1",
-    "torch>=1.13",
-    "evotorch>=0.5",
+    "cmaes>=0.13.1,<0.14",
 ]
 dev = [
-    "torch>=1.13",
-    "evotorch>=0.5",
+    "cmaes>=0.13.1,<0.14",
     "pytest>=7.0",
     "pytest-cov>=4",
 ]

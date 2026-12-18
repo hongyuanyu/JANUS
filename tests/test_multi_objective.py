@@ -8,6 +8,7 @@ from optuna.trial import create_trial
 
 from janus_optuna import JanusMooCmixSampler
 from janus_optuna._pareto import _nondominated_indices
+from janus_optuna.janus_moo_cmix import _fit_component_metric
 
 
 @pytest.mark.parametrize("directions", list(product(["minimize", "maximize"], repeat=2)))
@@ -56,3 +57,34 @@ def test_infill_with_optional_components(components):
     assert sampler._last_cmix_mode == ("component_losses" if components == "complete" else "diag_quadratic")
     assert all(t.params["y"] in (0, 2, 4, 6) for t in study.trials)
     assert all(np.isclose(t.params["x"] * 10, round(t.params["x"] * 10)) for t in study.trials)
+
+
+def test_signed_metric_recovers_jacobian_for_equal_scores():
+    x = np.array(list(product([-1.0, 1.0], repeat=2)))
+    jacobian = np.diag([2.0, -3.0])
+    r = x @ jacobian.T
+    signed = _fit_component_metric(x, r, 0.0, signed=True)
+    np.testing.assert_allclose(signed, jacobian.T @ jacobian)
+    np.testing.assert_allclose(_fit_component_metric(x, r**2, 0.0), 0.0)
+
+
+@pytest.mark.parametrize(
+    ("missing", "squared", "expected"),
+    [(False, True, "signed_residuals"), (True, True, "component_losses"),
+     (True, False, "diag_quadratic"), (False, False, "signed_residuals")],
+)
+def test_multi_objective_never_mixes_signs_and_magnitudes(missing, squared, expected):
+    def objective(trial):
+        x = trial.suggest_float("x", -1, 1)
+        y = trial.suggest_float("y", -1, 1)
+        if not missing or trial.number != 1:
+            trial.set_user_attr("signed_residuals", [x + y, x - y, y])
+        if squared or (missing and trial.number == 1):
+            trial.set_user_attr("component_losses", [(x + y)**2, (x - y)**2, y**2])
+        return (x + y)**2 + (x - y)**2, y**2
+
+    sampler = JanusMooCmixSampler(seed=1, cmix_start_trial=8, cmix_prob=1, population_size=4)
+    study = optuna.create_study(directions=["minimize", "minimize"], sampler=sampler)
+    study.optimize(objective, n_trials=9)
+    assert sampler._cmix_hits == 1
+    assert sampler._last_cmix_mode == expected

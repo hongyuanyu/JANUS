@@ -5,7 +5,6 @@ import optuna
 
 from janus_optuna import JanusSampler
 
-
 MINUTES = np.array([0, 2, 5, 10, 20])
 OBSERVED_C = np.array([80.0, 66.2, 51.6, 36.9, 25.1])
 
@@ -14,9 +13,9 @@ def objective(trial: optuna.Trial) -> float:
     ambient = trial.suggest_float("ambient_c", 15.0, 30.0)
     tau = trial.suggest_float("tau_min", 2.0, 15.0)
     predicted = ambient + (OBSERVED_C[0] - ambient) * np.exp(-MINUTES / tau)
-    squared_errors = (predicted - OBSERVED_C) ** 2
-    trial.set_user_attr("component_losses", squared_errors.tolist())
-    return float(squared_errors.mean())
+    errors = predicted - OBSERVED_C
+    trial.set_user_attr("signed_residuals", errors.tolist())
+    return float((errors**2).mean())
 
 
 if __name__ == "__main__":

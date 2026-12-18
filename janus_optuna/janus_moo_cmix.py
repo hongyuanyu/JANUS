@@ -4,14 +4,11 @@ from typing import Any
 
 import numpy as np
 import optuna
-from optuna.distributions import BaseDistribution
-from optuna.distributions import FloatDistribution
-from optuna.distributions import IntDistribution
+from optuna.distributions import BaseDistribution, FloatDistribution, IntDistribution
 from optuna.samplers import NSGAIISampler
 from optuna.search_space import IntersectionSearchSpace
 from optuna.study import StudyDirection
-from optuna.trial import FrozenTrial
-from optuna.trial import TrialState
+from optuna.trial import FrozenTrial, TrialState
 
 from janus_optuna._pareto import _nondominated_indices
 
@@ -47,21 +44,22 @@ def _fit_diag_quadratic_metric(X: np.ndarray, y: np.ndarray, ridge: float) -> np
     return np.diag(hdiag)
 
 
-def _fit_component_metric(X: np.ndarray, components: np.ndarray, ridge: float) -> np.ndarray | None:
+def _fit_residual_jacobian(
+    X: np.ndarray, residuals: np.ndarray, ridge: float
+) -> np.ndarray | None:
     X = np.asarray(X, dtype=float)
-    S = np.asarray(components, dtype=float)
+    S = np.asarray(residuals, dtype=float)
     if S.ndim == 1:
         S = S[:, None]
+    if X.ndim != 2 or S.ndim != 2 or X.shape[0] != S.shape[0]:
+        return None
     finite = np.all(np.isfinite(X), axis=1) & np.all(np.isfinite(S), axis=1)
     X = X[finite]
     S = S[finite]
-    if X.ndim != 2 or S.ndim != 2 or X.shape[0] != S.shape[0] or X.shape[0] < 4:
-        return None
-    if X.shape[1] <= 0 or S.shape[1] <= 0:
+    if X.shape[0] < 4 or X.shape[1] == 0 or S.shape[1] == 0:
         return None
 
     Z, _mu, sd = _standardize(X)
-    S = np.sqrt(np.maximum(S, 0.0))
     S = S - S.mean(axis=0)
     try:
         AinvZt = np.linalg.solve(Z.T @ Z + float(ridge) * np.eye(Z.shape[1]), Z.T)
@@ -69,10 +67,35 @@ def _fit_component_metric(X: np.ndarray, components: np.ndarray, ridge: float) -
         return None
     W = (AinvZt @ S).T
     J = W / sd[None, :]
+    return J if np.isfinite(J).all() else None
+
+
+def _fit_component_metric(
+    X: np.ndarray, components: np.ndarray, ridge: float, *, signed: bool = False
+) -> np.ndarray | None:
+    residuals = components if signed else np.sqrt(np.maximum(components, 0.0))
+    J = _fit_residual_jacobian(X, residuals, ridge)
+    if J is None:
+        return None
     metric = J.T @ J
     if not np.all(np.isfinite(metric)):
         return None
     return 0.5 * (metric + metric.T)
+
+
+def _inverse_metric_cov(metric: np.ndarray, damping: float, sigma: float) -> np.ndarray | None:
+    dim = metric.shape[0]
+    try:
+        cov = np.linalg.inv(metric + damping * np.eye(dim))
+    except np.linalg.LinAlgError:
+        return None
+    cov = 0.5 * (cov + cov.T)
+    trace = float(np.trace(cov))
+    if not np.isfinite(trace) or trace <= _EPS:
+        return None
+    cov *= (max(sigma, _EPS) ** 2 * dim) / trace
+    cov += 1e-8 * np.eye(dim)
+    return cov
 
 
 def _crowding_like(values: np.ndarray) -> np.ndarray:
@@ -97,8 +120,9 @@ class JanusMooCmixSampler(NSGAIISampler):
     """NSGA-II selection with JANUS-style Cmix candidate generation for MOO.
 
     NSGA-II still owns Pareto selection. This sampler occasionally replaces a
-    child with inverse-curvature Gaussian samples estimated from either
-    trial.user_attrs['component_losses'] or a diagonal quadratic scalar fallback.
+    child with an inverse-curvature Gaussian sample. A complete window of
+    signed_residuals takes priority over squared component_losses. If neither
+    window is usable, the default fallback fits a diagonal quadratic.
 
     The defaults are intentionally conservative: short warm-up, low replacement
     probability, small normalized step size, and Pareto-front center selection.
@@ -183,7 +207,6 @@ class JanusMooCmixSampler(NSGAIISampler):
         ]
         rows: list[list[float]] = []
         used_trials: list[FrozenTrial] = []
-        components: list[list[float]] = []
         for completed in trials[-max(4, self._cmix_window):]:
             if not np.isfinite(completed.values).all():
                 continue
@@ -193,22 +216,25 @@ class JanusMooCmixSampler(NSGAIISampler):
                 continue
             rows.append(row)
             used_trials.append(completed)
-            component_value = completed.user_attrs.get(self._component_attr)
-            if component_value is not None:
-                try:
-                    vector = [float(v) for v in component_value]
-                except (TypeError, ValueError):
-                    continue
-                if vector and (not components or len(vector) == len(components[0])):
-                    components.append(vector)
 
         if len(rows) < 4:
             return None
         X = np.asarray(rows, dtype=float)
         metric = None
-        if len(components) == len(rows):
-            metric = _fit_component_metric(X, np.asarray(components, dtype=float), self._cmix_ridge)
-            self._last_cmix_mode = "component_losses"
+        # Fit one representation across the entire window. Mixing signed errors
+        # and magnitudes would introduce artificial changes at sign crossings.
+        for key in dict.fromkeys(("signed_residuals", self._component_attr)):
+            try:
+                components = np.asarray([t.user_attrs[key] for t in used_trials], dtype=float)
+            except (KeyError, TypeError, ValueError, OverflowError):
+                continue
+            if components.ndim != 2 or not np.isfinite(components).all():
+                continue
+            signed = key == "signed_residuals"
+            metric = _fit_component_metric(X, components, self._cmix_ridge, signed=signed)
+            if metric is not None:
+                self._last_cmix_mode = "signed_residuals" if signed else "component_losses"
+                break
         if metric is None and self._scalar_fallback in ("diag_quadratic", "diagq", "quad"):
             values = self._losses(study, used_trials).mean(axis=1)
             metric = _fit_diag_quadratic_metric(X, values, self._cmix_ridge)
@@ -220,7 +246,7 @@ class JanusMooCmixSampler(NSGAIISampler):
         center = self._choose_center(study, used_trials, param_names, transforms)
         if center is None:
             center = X.mean(axis=0)
-        cov = self._inverse_metric_cov(metric, X.shape[1])
+        cov = _inverse_metric_cov(metric, self._cmix_lambda, self._cmix_sigma)
         if cov is None:
             return None
         for _ in range(8):
@@ -272,7 +298,7 @@ class JanusMooCmixSampler(NSGAIISampler):
             if step is not None:
                 value = transform["low"] + round((value - transform["low"]) / float(step)) * float(step)
             if transform["is_int"]:
-                value = int(round(value))
+                value = round(value)
                 value = int(min(max(value, dist.low), dist.high))
             else:
                 value = float(min(max(value, dist.low), dist.high))
@@ -307,19 +333,6 @@ class JanusMooCmixSampler(NSGAIISampler):
         top = [trials[i] for i in front_idx[order[:5]]]
         rows = [[self._to_norm(trial.params[name], transforms[name]) for name in param_names] for trial in top]
         return np.asarray(rows, dtype=float).mean(axis=0)
-
-    def _inverse_metric_cov(self, metric: np.ndarray, dim: int) -> np.ndarray | None:
-        try:
-            cov = np.linalg.inv(metric + self._cmix_lambda * np.eye(dim))
-        except np.linalg.LinAlgError:
-            return None
-        cov = 0.5 * (cov + cov.T)
-        trace = float(np.trace(cov))
-        if not np.isfinite(trace) or trace <= _EPS:
-            return None
-        cov *= (max(self._cmix_sigma, _EPS) ** 2 * dim) / trace
-        cov += 1e-8 * np.eye(dim)
-        return cov
 
     def after_trial(
         self,

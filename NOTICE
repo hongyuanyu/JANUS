@@ -9,5 +9,5 @@ You may obtain a copy of the License at
     http://www.apache.org/licenses/LICENSE-2.0
 
 This product includes software that builds on Optuna
-(https://github.com/optuna/optuna) and EvoTorch (https://evotorch.ai),
+(https://github.com/optuna/optuna) and cmaes (https://github.com/CyberAgentAILab/cmaes),
 which are distributed under their own respective licenses.

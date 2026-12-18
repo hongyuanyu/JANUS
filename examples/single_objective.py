@@ -1,12 +1,12 @@
 """Single-objective JANUS example.
 
 JanusSampler plugs into Optuna as a drop-in relative sampler. It uses a CMA-ES
-host (evotorch backend) and, every few generations, injects a Gauss-Newton
+host (cmaes backend) and, every few generations, injects a Gauss-Newton
 exploitation candidate plus inverse-curvature exploration candidates estimated
 from the recent evaluation trace.
 
-Record the per-coordinate squared errors in ``component_losses``. JANUS uses
-their square roots to estimate how the residuals vary with the parameters.
+Record the signed offsets in ``signed_residuals``. Their signs distinguish
+points on opposite sides of the target with identical squared errors.
 
 From the repository root, install the optional backend with ``pip install -e ".[so]"``.
 """
@@ -24,12 +24,12 @@ def objective(trial: optuna.Trial) -> float:
     d = 10
     shift = 0.5
     x = np.array([trial.suggest_float(f"x{i}", -5.0, 5.0) for i in range(d)])
-    residuals = (x - shift) ** 2  # per-coordinate residuals r_i(x)
+    residuals = x - shift
 
     # Exposing residuals lets JANUS estimate the local Jacobian directly.
-    trial.set_user_attr("component_losses", residuals.tolist())
+    trial.set_user_attr("signed_residuals", residuals.tolist())
 
-    return float(residuals.sum())
+    return float(residuals @ residuals)
 
 
 def main() -> None:

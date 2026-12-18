@@ -6,14 +6,14 @@ Fit a cooling curve from five temperature readings or search for a lighter beam 
 
 ## Estimate physical parameters
 
-Two cooling curves can have the same mean squared error even when one misses the early readings and the other misses the late ones. The [cooling example](../examples/cooling.py) keeps the squared error at each observation time in `component_losses`. JANUS uses those errors to estimate how ambient temperature and the cooling time constant affect the fit.
+Two cooling curves can have the same mean squared error even when one predicts temperatures that are too high and the other predicts temperatures that are too low. The [cooling example](../examples/cooling.py) saves predicted minus observed temperatures in `signed_residuals`. JANUS uses those errors to estimate how ambient temperature and the cooling time constant affect the fit.
 
 ```bash
 python -m pip install ".[so]"
 python examples/cooling.py
 ```
 
-The script prints the estimated ambient temperature, cooling time constant and root mean squared error. For a spectral fit, you could record one squared residual per wavelength instead. Keep the order fixed across trials.
+The script prints the estimated ambient temperature, cooling time constant and root mean squared error. For a spectral fit, record one signed residual per wavelength. Keep the order fixed across trials.
 
 ## Design a lighter cantilever
 

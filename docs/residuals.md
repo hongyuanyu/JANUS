@@ -16,6 +16,8 @@ Use a finite vector with fixed units, order and length. For color patches, order
 
 ## Ray Tune
 
+Use a separate environment if you already have PyTorch 2.16 or later. EvoTorch 0.6.1 imports `torch.jit.script`, [removed in PyTorch 2.16](https://github.com/pytorch/pytorch/releases/tag/v2.16.0). The Ray extra selects a compatible PyTorch version. The pymoo example needs neither package.
+
 ```bash
 python -m pip install ".[ray]"
 python -m examples.ray_tune_residuals --compare --runs 10 --trials 160

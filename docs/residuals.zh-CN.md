@@ -18,6 +18,8 @@ return float((r**2).mean())
 
 ## Ray Tune 单目标调参
 
+如果已有环境安装了 PyTorch 2.16 或更高版本，建议在独立环境中运行。EvoTorch 0.6.1 导入时需要 `torch.jit.script`，[PyTorch 2.16 已移除这个接口](https://github.com/pytorch/pytorch/releases/tag/v2.16.0)。安装 Ray 扩展会选用兼容的 PyTorch 版本。pymoo 示例无需这两项依赖。
+
 ```bash
 python -m pip install ".[ray]"
 python -m examples.ray_tune_residuals --compare --runs 10 --trials 160

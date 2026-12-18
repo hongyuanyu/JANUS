@@ -48,13 +48,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Single-objective JanusSampler needs the evotorch/torch CMA-ES backend.
+# EvoTorch 0.6.1 imports torch.jit.script, which was removed in PyTorch 2.16.
 so = [
-    "torch>=1.13",
+    "torch>=1.13,<2.16",
     "evotorch>=0.5",
 ]
 ray = [
-    "torch>=1.13",
+    "torch>=1.13,<2.16",
     "evotorch>=0.5",
     "ray[tune]>=2.61,<3",
 ]
@@ -62,11 +62,11 @@ pymoo = ["pymoo>=0.6.2,<0.7"]
 examples = [
     "matplotlib>=3.7",
     "pillow>=9.1",
-    "torch>=1.13",
+    "torch>=1.13,<2.16",
     "evotorch>=0.5",
 ]
 dev = [
-    "torch>=1.13",
+    "torch>=1.13,<2.16",
     "evotorch>=0.5",
     "pytest>=7.0",
     "pytest-cov>=4",

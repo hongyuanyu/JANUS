@@ -15,8 +15,9 @@ halves of the search.
   This keeps CMA's native covariance adaptation intact while adding targeted
   low-curvature exploration.
 
-The sampler fits square roots of nonnegative component_losses (or legacy rae)
-when available. Scalar-only studies use a local fit to the objective trace.
+For least squares, pass signed_residuals to preserve the direction of each
+error. The sampler also accepts squared component_losses (or legacy rae).
+Scalar-only studies use a local fit to the objective trace.
 """
 from __future__ import annotations
 import math
@@ -255,9 +256,9 @@ def pseudo_metric(X, f, mode="linear", ridge=1.0, pca_k="auto", target="raw"):
 class JanusSampler(BaseSampler):
     """CMA-ES with Jacobian-guided proposals for a single Optuna objective.
 
-    Use at least two shared numerical parameters. Store a fixed-length list
-    of nonnegative losses in trial.user_attrs["component_losses"] to fit
-    residual sensitivities. Otherwise the sampler fits recent scalar values.
+    Use at least two shared numerical parameters. Store signed errors in
+    trial.user_attrs["signed_residuals"] before squaring them. Alternatively
+    supply nonnegative component_losses or just the scalar objective.
     x0 maps names to starting values in the original search space. sigma0
     sets the initial step size in normalized CMA-ES coordinates.
     """
@@ -406,7 +407,6 @@ class _JanusOptimizer:
         self._cmix_candidate_frac = float(cmix_candidate_frac)
         self._cmix_candidate_center = str(cmix_candidate_center or "mean").lower()
         self._cmix_candidate_cov = str(cmix_candidate_cov or "metric").lower()
-        self.trials_used = []
         self._device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self._rng = np.random.default_rng(int(seed) % (2 ** 32 - 1))
         self._archive_cursor = 0
@@ -452,6 +452,8 @@ class _JanusOptimizer:
         self._generation = 0
         self._pending_xs = None
         self._win_x = []; self._win_r = []; self._win_f = []
+        self._signed = False
+        self._unbatched = {}
         self._seen = set()
         self._n_injected = 0
         self._last_clip = 0.0
@@ -499,27 +501,34 @@ class _JanusOptimizer:
 
     def _harvest(self):
         for t in self._completed_trials:
-            if t.number in self._seen:
+            if t.number in self._seen or t.value is None:
                 continue
             self._seen.add(t.number)
-            if t.value is None or not np.isfinite(t.value):
+            # Share the normalized point between CMA-ES and the local fit.
+            x = np.array([self._to_cma(n, t.params[n]) for n in self._param_names], float)
+            score = -t.value if self._study_direction == StudyDirection.MAXIMIZE else t.value
+            self._unbatched[t.number] = (x, score)
+            if not np.isfinite(score):
                 continue
-            raw = t.user_attrs.get("component_losses")
+            raw = t.user_attrs.get("signed_residuals")
+            signed = raw is not None
+            if raw is None:
+                raw = t.user_attrs.get("component_losses")
             if raw is None:
                 raw = t.user_attrs.get("rae")
             try:
                 residuals = np.asarray(raw, dtype=float)
                 if residuals.ndim != 1 or not residuals.size or not np.isfinite(residuals).all():
                     residuals = None
-            except (ValueError, TypeError):
+            except (ValueError, TypeError, OverflowError):
                 residuals = None
-            x = np.array([self._to_cma(n, t.params[n]) for n in self._param_names], float)
-            fval = float(t.value)
-            if self._study_direction == StudyDirection.MAXIMIZE:
-                fval = -fval
+            if residuals is not None and signed != self._signed:
+                # Preserve scalar history, but never fit a mix of r and |r|.
+                self._win_r = [None] * len(self._win_x)
+                self._signed = signed
             self._win_x.append(x)
             self._win_r.append(residuals)
-            self._win_f.append(fval)
+            self._win_f.append(score)
         window = self._current_window()
         if len(self._win_x) > window:
             self._win_x = self._win_x[-window:]
@@ -566,13 +575,13 @@ class _JanusOptimizer:
                 g = np.linalg.solve(normal, Z.T @ y) / sd
             else:
                 R = np.asarray(self._win_r)
-                S = np.sqrt(np.maximum(R, 0.0))
+                S = R if self._signed else np.sqrt(np.maximum(R, 0.0))
                 J = (np.linalg.solve(normal, Z.T) @ (S - S.mean(0))).T / sd
                 self._last_JtJ = J.T @ J
                 self._last_pseudo_mode = "gn_residual"
                 if "pca" in str(self._gn_pseudo_mode).lower():
                     self._pca_fail += 1
-                ib = int(np.argmin(R.mean(1)))
+                ib = int(np.argmin((R**2 if self._signed else R).mean(1)))
                 s_b = S[ib]
                 g = J.T @ s_b
             H = self._last_JtJ + self._gn_lambda * np.eye(d)
@@ -638,6 +647,8 @@ class _JanusOptimizer:
         if count <= 0 or not self._win_x or not self._has_components():
             return []
         R = np.asarray(self._win_r, dtype=float)
+        if self._signed:
+            R = R**2
         X = np.asarray(self._win_x, dtype=float)
         if R.ndim != 2 or X.ndim != 2 or R.shape[0] != X.shape[0]:
             return []
@@ -750,22 +761,19 @@ class _JanusOptimizer:
         return torch.clamp(x_new, self._lo_t, self._hi_t)
 
     def _update_es(self):
-        if not self._completed_trials:
-            return
         self._harvest()
-        used = set(self.trials_used)
-        selected = [t for t in self._completed_trials if t.number not in used]
-        selected.sort(key=lambda t: t.number)
-        gen_before = self._generation
-        for i in range(len(selected) // self._popsize):
-            batch = selected[i * self._popsize:(i + 1) * self._popsize]
-            xs_np = np.array([[self._to_cma(n, t.params[n]) for n in self._param_names] for t in batch], float)
-            ys_val = np.array([t.value for t in batch], float)
-            if self._study_direction == StudyDirection.MAXIMIZE:
-                ys_val = -ys_val
-            for t in batch:
-                self.trials_used.append(t.number)
-            self._cma_tell(xs_np, ys_val)
+        size = self._popsize
+        if len(self._unbatched) < size:
+            return
+        # Delayed trials can finish out of order. Leave the last partial batch queued.
+        numbers = sorted(self._unbatched)
+        for start in range(0, len(numbers) - size + 1, size):
+            batch = numbers[start : start + size]
+            xs, scores = zip(*(self._unbatched[n] for n in batch))
+            self._cma_tell(np.asarray(xs), np.asarray(scores))
+            for n in batch:
+                del self._unbatched[n]
+            self._pending_xs = None
             self._generation += 1
             if self._verbose and self._generation % 5 == 0:
                 weff = self._cmix_w_eff if self._cmix_w_eff is not None else -1.0
@@ -775,8 +783,6 @@ class _JanusOptimizer:
                       f"last_clip={self._last_clip:.3f}, gn_fail={self._gn_fail}, "
                       f"cmix_fail={self._cmix_fail}, pseudo={self._last_pseudo_mode}, "
                       f"pca_hit={self._pca_hits}, pca_fail={self._pca_fail}", flush=True)
-        if self._generation != gen_before:
-            self._pending_xs = None
 
     def _cma_tell(self, xs_np, fitness_np):
         es = self._es

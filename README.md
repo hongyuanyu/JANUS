@@ -22,6 +22,8 @@ From the repository root or unpacked source release, choose a sampler and run an
 | --- | --- | --- | --- |
 | Multiple objectives | `python -m pip install .` | `JanusMooCmixSampler` | [Beam design](examples/beam_design.py) · [ZDT1](examples/multi_objective.py) |
 | Single objective | `python -m pip install ".[so]"` | `JanusSampler` | [Cooling curve](examples/cooling.py) · [Shifted sphere](examples/single_objective.py) |
+| Ray Tune | `python -m pip install ".[ray]"` | `JanusSearch` | [RGB calibration](examples/ray_tune_residuals.py) · [Residuals guide](docs/residuals.md) |
+| pymoo | `python -m pip install ".[pymoo]"` | SMS-EMOA ask/tell example | [Two illuminants](examples/pymoo_residuals.py) |
 
 Run `python examples/beam_design.py` with Optuna and NumPy, or `python examples/cooling.py` with the PyTorch and EvoTorch extra. [Explore both examples](docs/ai-for-science.md)
 
@@ -39,16 +41,16 @@ def objective(trial):
     slope = trial.suggest_float("slope", -5.0, 5.0)
     offset = trial.suggest_float("offset", -2.0, 2.0)
     prediction = slope * np.array([0.0, 1.0, 2.0]) + offset
-    errors = (prediction - np.array([1.0, 2.9, 5.1])) ** 2
-    trial.set_user_attr("component_losses", errors.tolist())
-    return float(errors.mean())
+    errors = prediction - np.array([1.0, 2.9, 5.1])
+    trial.set_user_attr("signed_residuals", errors.tolist())
+    return float((errors**2).mean())
 
 study = optuna.create_study(direction="minimize", sampler=JanusSampler(seed=0))
 study.optimize(objective, n_trials=200)
 print(study.best_params, study.best_value)
 ```
 
-- **Component losses.** Supply finite, nonnegative values in a consistent order. For a scalar score alone, omit `component_losses` and JANUS fits a local model to recent scores.
+- **Keep the signs.** A prediction 2 units too high has the same squared loss as one 2 units too low. Both samplers in this checkout can use `signed_residuals` to tell them apart. Keep the vector length and order fixed. If you only have nonnegative terms, use `component_losses`. [How the residuals guide search](docs/residuals.md)
 - **Search space.** Share at least two varying numerical parameters across trials. The single-objective sampler draws other parameters independently. A shared categorical parameter leaves multi-objective candidate generation to NSGA-II.
 
 For multiple objectives, return a tuple and specify one direction per value. This example minimizes error and maximizes a second score.
@@ -133,7 +135,7 @@ The replay pauses at each new fit and its first evaluation. Between fits, JANUS 
 
 Each residual tile averages 10 components over one generation. Each Jacobian tile shows the signed mean of a 10 × 10 block. The solver uses the full matrix. Install the examples with `python -m pip install ".[examples]"` and run `python -m examples.how_janus_works` to regenerate the [replay](examples/how_janus_works.py). [Static diagram](assets/method.png)
 
-1. **Estimate local sensitivity.** Fit a Jacobian $J$ over recent parameter vectors and their residuals. JANUS uses the square roots of consistent, nonnegative component losses. With only objective values, the default fallback is a linear fit for CMA-ES or a diagonal quadratic fit to direction-adjusted, scalarized values for NSGA-II.
+1. **Estimate local sensitivity.** Fit a Jacobian $J$ over recent parameter vectors and their signed residuals. If only squared errors are available, JANUS uses their square roots. With only objective values, the default fallback is a linear fit for CMA-ES or a diagonal quadratic fit to direction-adjusted, scalarized values for NSGA-II.
 2. **Refine a candidate.** The CMA-ES sampler forms a damped Gauss–Newton step $\Delta = -(J^\top J + \lambda I)^{-1} J^\top s$, where $s$ is the residual vector. It bounds the step before inserting the candidate into the population.
 3. **Explore low-curvature directions.** The inverse of the damped curvature matrix gives more search variance to directions where the residuals change slowly. JANUS uses this metric to sample candidates for a fraction of the population. The host decides which candidates survive.
 

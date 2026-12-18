@@ -3,3 +3,5 @@ recursive-include docs *.md
 recursive-include examples *.py *.ipynb
 recursive-include assets *.png *.gif
 include assets/sphere-int-seeds.csv
+include assets/ray-signed-vs-scalar.csv
+include assets/pymoo-residuals.csv

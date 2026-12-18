@@ -5,9 +5,9 @@ Pareto selection and survival; JANUS only occasionally replaces a child with
 inverse-curvature Gaussian samples estimated from the recent trace. This adds
 targeted, metric-guided exploration without changing the selection operator.
 
-As in the single-objective case, exposing a per-trial residual/component vector
-via ``trial.set_user_attr("component_losses", [...])`` sharpens the local metric;
-otherwise a diagonal-quadratic scalar fallback is used.
+This ZDT1 example has nonnegative objective values, which we supply as
+``component_losses``. For a fitting problem, use ``signed_residuals`` to
+preserve the direction of each error before squaring.
 
 From the repository root, install with ``pip install -e .``.
 """
@@ -28,7 +28,7 @@ def objective(trial: optuna.Trial):
     g = 1.0 + 9.0 * np.mean(x[1:])
     f2 = g * (1.0 - np.sqrt(f1 / g))
 
-    # Optional residual signal that sharpens JANUS's local curvature metric.
+    # These are nonnegative components, not signed observation errors.
     trial.set_user_attr("component_losses", [float(f1), float(f2)])
 
     return float(f1), float(f2)

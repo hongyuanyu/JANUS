@@ -53,6 +53,12 @@ so = [
     "torch>=1.13",
     "evotorch>=0.5",
 ]
+ray = [
+    "torch>=1.13",
+    "evotorch>=0.5",
+    "ray[tune]>=2.61,<3",
+]
+pymoo = ["pymoo>=0.6.2,<0.7"]
 examples = [
     "matplotlib>=3.7",
     "pillow>=9.1",

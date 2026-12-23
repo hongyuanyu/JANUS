@@ -44,8 +44,8 @@ def groups(data):
         yield f"f{fid}", [r for (_, f, _), r in data.items() if f == fid]
 
 
-def validate(directory, first_instance=101):
-    versions = {
+def validate(directory, first_instance=101, versions=None):
+    versions = versions or {
         101: ("cma", "0.3.0", "0.3.1"),
         111: ("cma", "cma-restart", "0.3.1", "0.3.2"),
         121: ("cma", "cma-restart", "0.3.2", "0.3.3"),
@@ -101,5 +101,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--first-instance", type=int, choices=(101, 111, 121, 131), default=101)
+    parser.add_argument("--versions", nargs=2, help="Compare two version CSVs in this directory.")
     args = parser.parse_args()
-    validate(args.directory, args.first_instance)
+    validate(args.directory, args.first_instance, args.versions)

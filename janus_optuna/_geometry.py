@@ -16,12 +16,17 @@ def check_damping(value):
     return value
 
 
-def safe_scale(errors):
-    """Preserve relative weights while avoiding extreme squares in auto mode."""
+def _scale(errors):
     magnitude = np.max(np.abs(errors))
     if magnitude and (magnitude < 1e-80 or magnitude > 1e80):
-        return errors / magnitude
-    return errors
+        return magnitude
+    return 1.0
+
+
+def safe_scale(errors):
+    """Preserve relative weights while avoiding extreme squares in auto mode."""
+    scale = _scale(errors)
+    return errors if scale == 1.0 else errors / scale
 
 
 def _observed_svd(matrix, source):
@@ -32,40 +37,83 @@ def _observed_svd(matrix, source):
     return u[:, :rank], s[:rank], vt[:rank]
 
 
-def fit_projected(points, errors):
-    """Return one residual least-squares step and its identifiable geometry.
+def _independent(points):
+    """Certify affine independence cheaply. An inconclusive test falls back to SVD."""
+    edges = points[1:] - points[0]
+    gram = edges @ edges.T
+    gram.flat[::len(points)] -= max(points.shape) * np.finfo(gram.dtype).eps * np.trace(gram)
+    try:
+        np.linalg.cholesky(gram)
+        return True
+    except np.linalg.LinAlgError:
+        return False
 
-    For centered observations D = U diag(s) V.T and Y, the same coefficients
-    z predict changes V diag(s) z in parameters and Y.T U z in residuals.
-    Use the minimum-norm z even when neither map is square.
-    """
-    errors = safe_scale(errors)
+
+@dataclass
+class Projection:
+    """Factored inverse and the last uncorrected prediction x - H r."""
+
+    basis: np.ndarray
+    left: np.ndarray
+    gain: np.ndarray
+    right: np.ndarray
+    scale: float
+    residual: np.ndarray
+    point: np.ndarray
+
+    def refine(self, x, errors):
+        """Use the latest secant without forming or accumulating dense updates."""
+        r = errors if self.scale == 1.0 else errors / self.scale
+        delta = r - self.residual
+        denom = delta @ delta
+        if not denom:
+            return None
+        raw = x - (self.left @ ((self.right @ r) / self.gain)) @ self.basis
+        # H' = H + (dx - H dr) dr.T / ||dr||². The numerator's first
+        # factor is exactly the difference between two raw predictions.
+        corrected = raw - (raw - self.point) * ((delta @ r) / denom)
+        self.point, self.residual = raw, r
+        return corrected
+
+
+def fit_projected(points, errors):
+    """Fit one inverse on observed directions and, if identified, a metric."""
+    scale = _scale(errors)
+    if scale != 1.0:
+        errors = errors / scale
     loss = np.einsum("ij,ij->i", errors, errors)
     best = loss.argmin()
     if loss[best] == 0 or np.all(errors == errors[0]):
         return None, None
-    weights = loss[best] / loss
+    # Equalize the norms of the individual contributions to the anchor.
+    weights = np.sqrt(loss[best] / loss)
     weights /= weights.sum()
     x, r = weights @ points, weights @ errors
     # Subtract a reference first so constant coordinates cancel exactly.
     delta, change = points - points[best], errors - errors[best]
     delta -= weights @ delta
     change -= weights @ change
-    u, s, vt = _observed_svd(delta, delta)
-    if not s.size:
-        return None, None
-    response = u.T @ change
+    full = False
+    if len(points) <= points.shape[1] and _independent(points):
+        # Both matrices span or lie in the hyperplane normal to weights.
+        # The minimum-norm coefficients already belong to that hyperplane.
+        basis, response = delta, change
+    else:
+        u, s, vt = _observed_svd(delta, delta)
+        if not s.size:
+            return None, None
+        basis, response = s[:, None] * vt, u.T @ change
+        full = len(s) == points.shape[1]
     left, gain, right = _observed_svd(response, change)
     if not gain.size:
         return None, None
-    z = -left @ ((right @ r) / gain)
-    point = x + (s * z) @ vt
-    if len(s) < points.shape[1]:
-        return point, None
-    # Only a window spanning parameter space can steer the full population.
+    point = x - (left @ ((right @ r) / gain)) @ basis
+    model = Projection(basis, left, gain, right, scale, r, point)
+    if not full:
+        return model, None
     jac = (response.T / s) @ vt
     uncertainty = np.sum((change - u @ response)**2) / np.sum(change**2)
-    return point, Geometry.from_jacobian(jac, uncertainty)
+    return model, Geometry.from_jacobian(jac, uncertainty)
 
 
 def regress(z, y, ridge):

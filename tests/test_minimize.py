@@ -186,8 +186,10 @@ def test_automatic_fit_and_restore():
     study = optuna.create_study(sampler=sampler)
     def objective(t):
         x = t.suggest_float("x", -1., 1.)
-        t.set_user_attr("signed_residuals", [x] * 100)
-        return x**2
+        # An irreducible channel keeps the fit active even if a proposal
+        # hits x=0 exactly. Zero-residual windows deliberately skip the fit.
+        t.set_user_attr("signed_residuals", [x] * 99 + [0.1])
+        return 99 * x**2 + 0.01
     study.optimize(objective, n_trials=48)
     opt = sampler.optimizer_dict[0]
     assert opt._n_injected >= 2

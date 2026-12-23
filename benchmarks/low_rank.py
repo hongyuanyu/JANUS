@@ -17,6 +17,8 @@ import janus_optuna
 
 NOISE = {"noise": 0.001, "noise3": 0.03}
 TASKS = ("linear", "redundant", "scaled", "nonlinear", "curved", "boundary", *NOISE)
+STRESS = tuple("stress_" + t for t in TASKS if t not in NOISE)
+NOISE.update(dict.fromkeys(STRESS, 0.03))
 DIMS = (32, 100, 300)
 RANKS = (4, 12)
 BUDGET = 300
@@ -54,7 +56,7 @@ class Stop(Exception):
 
 def case(spec):
     method, task, d, k, seed = spec
-    errors = problem(task, d, k, seed)
+    errors = problem(task.removeprefix("stress_"), d, k, seed)
     base = errors(np.zeros(d))
     norm = float(base @ base)
     assert norm > 0.0
@@ -124,10 +126,11 @@ def case(spec):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("method", choices=("0.3.3", "0.3.4", "0.3.5", "trf"))
+    parser.add_argument("method", choices=("0.3.3", "0.3.4", "0.3.5", "0.3.6", "0.3.7", "trf"))
     parser.add_argument("--workers", type=int, default=6)
     parser.add_argument("--start", type=int, default=8101)
     parser.add_argument("--output", type=Path, default=Path("."))
+    parser.add_argument("--stress", action="store_true", help="Add 3% noise to all six systems.")
     args = parser.parse_args()
     args.output.mkdir(exist_ok=True, parents=True)
     jobs = [
@@ -135,7 +138,7 @@ if __name__ == "__main__":
         for seed in range(args.start, args.start + 10)
         for d in DIMS
         for k in RANKS
-        for t in TASKS
+        for t in (STRESS if args.stress else TASKS)
     ]
     start = time.perf_counter()
     path = args.output / (args.method + ".csv")

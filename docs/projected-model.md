@@ -1,17 +1,17 @@
 # A unified local model for JANUS
 
-[中文](projected-model.zh-CN.md) · [Validation](../benchmarks/projection.md) · [Usage](residuals.md)
+[中文](projected-model.zh-CN.md) · [Validation](../benchmarks/feedback.md) · [Usage](residuals.md)
 
 The same coefficients describe a parameter displacement and the residual change predicted by the observations. A small window can support a step in the sampled subspace. As the observations span the parameter space, the same model identifies a full Jacobian.
 
-Version 0.3.5 uses this principle for continuous single-objective search with signed residuals. One least-squares problem replaces the switch between the early inverse step and the later Gauss–Newton proposal.
+Version 0.3.7 reuses the projected model from [0.3.5](../benchmarks/projection.md) for continuous single-objective search with signed residuals. It uses measured improvements to decide when to refine a proposal.
 
 ## 1. Local coordinates
 
-Stack $n$ observations as rows of the normalized parameter matrix $X$ and signed residual matrix $R$, with $d$ and $m$ columns respectively. Retain the inverse-loss reference from 0.3.4. Skip the proposal if the window contains a zero residual.
+Stack $n$ observations as rows of the normalized parameter matrix $X$ and signed residual matrix $R$, with $d$ and $m$ columns respectively. Weight each observation by the reciprocal residual norm. Each term in the sum for the reference residual then has the same length. This reduces the influence of a single small reading compared with the previous inverse-squared weights. Skip the proposal if the window contains a zero residual.
 
 $$
-a_i=\frac{\|r_i\|^{-2}}{\sum_j\|r_j\|^{-2}},
+a_i=\frac{\|r_i\|^{-1}}{\sum_j\|r_j\|^{-1}},
 \qquad x_c=X^\top a,\quad r_c=R^\top a,
 \qquad D=X-\mathbf1 x_c^\top,\quad Y=R-\mathbf1 r_c^\top.
 $$
@@ -70,11 +70,31 @@ $$
 
 - Signed residuals give $H=A^\top A$ and $g=A^\top r_c$. The implementation factors $A$ directly to avoid squaring its condition number.
 - The scalar quadratic uses $B=I$, fitted positive curvature, a projected gradient and damping. Scalar scores alone generally cannot recover the original residual directions.
-- When parameter directions are fully covered, exploratory samples use the damped inverse metric $(\widehat J^\top\widehat J+\lambda I)^{-1}$, normalized to the trace of the host distribution. Otherwise only one local candidate is proposed.
+- When parameter directions are fully covered, exploratory samples use the damped inverse metric $(\widehat J^\top\widehat J+\lambda I)^{-1}$, normalized to the trace of the host distribution. With incomplete coverage, the projected step is available but the metric does not steer exploration.
 - Population updates, restart decisions and Pareto ranking retain their respective policies. The local argument supplies no global convergence guarantee for the stochastic optimizer.
 
-## 5. Implementation and tests
+## 5. Spending the next evaluation
 
-[The solver](../janus_optuna/_geometry.py) uses two compact factorizations for the step. It thresholds the singular values of $D$ and $U^\top Y$ at $\epsilon\max(\mathrm{shape}(S))\|S\|_F$ using $S=D$ and $S=Y$ respectively. Measuring the second tolerance before projection keeps roundoff from masquerading as an observable direction.
+Write $M=BA^+$ and $p(x,r)=x-Mr$ before clipping. Start at $(x_c,r_c)$. Given changes $\Delta x$ and $\Delta r$ across two points, the smallest change to $M$ in Frobenius norm satisfying $M_+\Delta r=\Delta x$ is
+
+$$
+M_+=M+\frac{(\Delta x-M\Delta r)\Delta r^\top}{\|\Delta r\|^2}.
+$$
+
+Each row has one inner-product constraint, so its shortest correction is parallel to $\Delta r$. With $p_t=x_t-Mr_t$, applying this update only requires the last two raw predictions.
+
+$$
+x_{\rm next}=p_t-(p_t-p_{t-1})\frac{\Delta r^\top r_t}{\|\Delta r\|^2}.
+$$
+
+The first pair consists of the weighted reference and the first evaluated proposal. On nonlinear problems the reference residual is a weighted average of past observations. No evaluation at the reference is assumed. Subsequent pairs use consecutive evaluated points. Each correction uses the latest secant relative to the original inverse for this generation. Older updates do not accumulate. A zero denominator ends the sequence. The same box and CMA-ES step limits apply to every proposal.
+
+A sequential proposal earns another evaluation only when it strictly improves the best score observed so far. Counting the first proposal, at most $\lfloor N/2\rfloor$ slots in the default population are used for local steps. A miss, a missing result or an order mismatch leaves the remaining samples intact. An explicit candidate fraction or multiple sampler workers disable sequential corrections. Once the fit spans parameter space, guided samples default to the bounded first proposal as their center. Native CMA-ES samples still use the distribution mean.
+
+No extra objective calls are needed. Noisy scores can still misrank candidates. The affine result in section 3 applies only to the initial projection. See the [paired results and failure cases](../benchmarks/feedback.md).
+
+## 6. Implementation and tests
+
+[The solver](../janus_optuna/_geometry.py) uses a Cholesky check on the shifted Gram matrix of sample differences to certify affine independence when $n\le d$. If certified, the first special case in section 2 skips the parameter SVD. Otherwise the solver uses both compact factorizations. It thresholds the singular values of $D$ and $U^\top Y$ at $\epsilon\max(\mathrm{shape}(S))\|S\|_F$ using $S=D$ and $S=Y$ respectively. Measuring the second tolerance before projection keeps roundoff from masquerading as an observable direction.
 
 [Tests](../tests/test_residual_step.py) compare with an independent dense projector, the two special cases, changes in units, orthogonal residual transforms, repeated inputs, constant channels and unreachable targets. [The sampler](../janus_optuna/janus.py) retains the original step limit, parameter bounds and evaluation budget.

@@ -47,6 +47,8 @@ def minimize(objective, bounds, *, max_evals, seed=None):
         batch = opt._pending_xs[:max_evals - start]
         points = np.clip(limits[:, 0] + batch * width, limits[:, 0], limits[:, 1])
         for i, point in enumerate(points):
+            if i and opt._projection is not None and opt._refine(i):
+                point = np.clip(limits[:, 0] + batch[i] * width, limits[:, 0], limits[:, 1])
             value = np.asarray(objective(point.copy()), dtype=float)
             if value.ndim > 1 or not value.size:
                 raise ValueError("Expected a finite scalar or a nonempty, finite residual vector.")

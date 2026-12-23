@@ -82,7 +82,7 @@ def case(args):
     )
     x0 = -2.0 + 4.0 * ref.ask()
     rows = []
-    assert janus_optuna.__version__ in ("0.3.0", "0.3.1", "0.3.2", "0.3.3", "0.3.4", "0.3.5")
+    assert janus_optuna.__version__ in ("0.3.0", "0.3.1", "0.3.2", "0.3.3", "0.3.4", "0.3.5", "0.3.6", "0.3.7")
     for name in ("cma", "scalar", "residual", "trf"):
         vals = []
 
@@ -130,15 +130,16 @@ def case(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--start", type=int, default=1)
-    start = parser.parse_args().start
+    parser.add_argument("--output", default="minpack.csv")
+    args = parser.parse_args()
     cases = [
         (d, fid, rep)
-        for rep in range(start, start + 10)
+        for rep in range(args.start, args.start + 10)
         for d in (8, 16, 32)
         for fid in range(8, 15)
     ]
     t = time.perf_counter()
-    with ProcessPoolExecutor(4) as pool, open("minpack.csv", "w", newline="") as f:
+    with ProcessPoolExecutor(4) as pool, open(args.output, "w", newline="") as f:
         for k, data in enumerate(pool.map(case, cases)):
             if k == 0:
                 w = csv.DictWriter(f, fieldnames=list(data[0]))

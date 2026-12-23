@@ -21,7 +21,8 @@ def test_low_rank_affine_step_with_unattainable_offset(scale):
     errors = (x @ jac - target) @ mix.T
     # This channel affects the loss but cannot change with x.
     errors = np.column_stack((errors, np.full(len(x), 3.0)))
-    step, geometry = fit_projected(x, scale * errors)
+    model, geometry = fit_projected(x, scale * errors)
+    step = model.point
     assert geometry is None
     assert step is not None
     np.testing.assert_allclose(step @ jac, target, atol=1e-11)
@@ -46,13 +47,14 @@ def test_projection_matches_constrained_sample_space_reference(n, d, m):
     rng = np.random.default_rng(123)
     x = rng.normal(size=(n, d))
     r = rng.normal(size=(n, m))
-    weights = 1 / np.sum(r**2, axis=1)
+    weights = 1 / np.linalg.norm(r, axis=1)
     weights /= weights.sum()
     dx, dr = x - weights @ x, r - weights @ r
     projector = dx @ np.linalg.pinv(dx)
     coeff = np.linalg.lstsq(dr.T @ projector, -(weights @ r), rcond=None)[0]
     expected = weights @ x + coeff @ dx
-    point, geometry = fit_projected(x, r)
+    model, geometry = fit_projected(x, r)
+    point = model.point
     np.testing.assert_allclose(point, expected, atol=1e-11)
     if n <= d:
         assert geometry is None
@@ -74,8 +76,9 @@ def test_directions_ignore_redundant_coordinates_and_observation_order():
     r = rng.normal(size=(28, 6))
     rotation = np.linalg.qr(rng.normal(size=(6, 6)))[0]
     order = rng.permutation(len(x))
-    p, geo = fit_projected(x, r)
-    q, _ = fit_projected(x[order], -1000 * r[order] @ rotation)
+    model, geo = fit_projected(x, r)
+    rotated, _ = fit_projected(x[order], -1000 * r[order] @ rotation)
+    p, q = model.point, rotated.point
     assert geo is None
     assert p[3] == pytest.approx(p[2])
     np.testing.assert_allclose(q, p, atol=1e-11)

@@ -4,14 +4,13 @@ JANUS sampler with the NumPy-based cmaes backend.
 Unified Gauss-Newton metric framework: ONE estimated Jacobian J drives BOTH
 halves of the search.
 
-  EXPLOIT: a damped Gauss-Newton candidate
-      Δ = −(JᵀJ + λI)⁻¹ Jᵀ s,  x_b + Δ
-  is assembled and BOUNDED-injected (whitened step ‖z‖ clipped to κ√d).
+  EXPLOIT: a projected least-squares step, bounded in whitened coordinates.
+  Record improvements can reuse the inverse with the latest secant.
 
   EXPLORE (CMIX): the SAME GN curvature metric creates a
   tail of inverse-curvature candidates:
       T  = (JᵀJ + λ_mix I)⁻¹
-      x_tail ~ N(mean, σ² · trace_normalize(T))
+      x_tail ~ N(center, σ² · trace_normalize(T))
   This keeps CMA's native covariance adaptation intact while adding targeted
   low-curvature exploration.
 
@@ -22,6 +21,7 @@ Scalar-only studies use a local fit to the objective trace.
 from __future__ import annotations
 import math
 import random
+from functools import cached_property
 
 import numpy as np
 import optuna
@@ -269,8 +269,9 @@ class JanusSampler(BaseSampler):
     x0 maps names to starting values in the original search space. sigma0
     sets the initial step size in normalized CMA-ES coordinates.
     With automatic settings, continuous signed residuals use a single
-    projected least-squares model. A window spanning the parameter space
-    also guides exploration. Numeric gn_lambda selects the damped fit.
+    projected least-squares model. A full-rank fit guides exploration around
+    its bounded proposal. Sequential record improvements can refine that
+    proposal within the population. Numeric gn_lambda selects the damped fit.
     Scalar objectives use a single bounded local proposal per refit.
     Stalled continuous scalar searches can probe the incumbent and restart
     within the same evaluation budget.
@@ -286,7 +287,7 @@ class JanusSampler(BaseSampler):
                  pseudo_mode="auto", gn_pseudo_mode=None, cmix_pseudo_mode=None,
                  pseudo_target="raw",
                  pca_k="auto", cmix_mode="portfolio", cmix_candidate_frac="auto",
-                 cmix_candidate_center="mean", cmix_candidate_cov="metric",
+                 cmix_candidate_center="auto", cmix_candidate_cov="metric",
                  verbose=False):
         if _backend_error is not None:
             raise ImportError(
@@ -397,7 +398,10 @@ class JanusSampler(BaseSampler):
 
 
 class _JanusOptimizer:
-    _recovery = None  # Also keeps checkpoints created before 0.3.2 usable.
+    # Class defaults also allow older checkpoints to finish pending batches.
+    _recovery = _projection = None
+    _sequential = False
+    _best_score = math.inf
 
     def __init__(self, search_space, completed_trials, study_direction, x0, sigma0,
                  cma_opts, seed, fuse_every, fuse_start, kappa,
@@ -406,13 +410,14 @@ class _JanusOptimizer:
                  pseudo_mode="linear", gn_pseudo_mode=None, cmix_pseudo_mode=None,
                  pseudo_target="raw",
                  pca_k="auto", cmix_mode="candidates", cmix_candidate_frac="auto",
-                 cmix_candidate_center="mean", cmix_candidate_cov="metric",
+                 cmix_candidate_center="auto", cmix_candidate_cov="metric",
                  verbose=False, recover=True):
         self._verbose = bool(verbose)
         self._search_space = search_space
         self._param_names = list(sorted(search_space.keys()))
         self._study_direction = study_direction
         self._completed_trials = completed_trials
+        self._sequential = recover
         self._fuse_every = fuse_every
         self._fuse_start = fuse_start
         self._kappa = kappa
@@ -466,7 +471,7 @@ class _JanusOptimizer:
         stdev_init = max(float((hi - lo).min()) / 6.0, _EPS) if sigma0 is None else float(sigma0)
         self._es = self._new_es(init_mean, stdev_init, int(seed) % (2**32 - 1))
         if (recover and self._gn_pseudo_mode == "auto" and cmix_candidate_frac == "auto"
-                and self._continuous()):
+                and self._continuous):
             self._recovery = ScalarRecovery(lo, hi, self._popsize)
 
         self._generation = 0
@@ -537,6 +542,9 @@ class _JanusOptimizer:
         return int(max(2 * self._popsize, min(200, max(self._popsize, window // 2))))
 
     def _record(self, x, score, residuals, signed):
+        self._improved = score < self._best_score
+        if self._improved:
+            self._best_score = score
         if residuals is not None:
             self._recovery = None
         if residuals is not None and signed != self._signed:
@@ -562,6 +570,7 @@ class _JanusOptimizer:
             score = -t.value if self._study_direction == StudyDirection.MAXIMIZE else t.value
             self._unbatched[t.number] = (x, score)
             if not np.isfinite(score):
+                self._projection = None
                 continue
             raw = t.user_attrs.get("signed_residuals")
             signed = raw is not None
@@ -601,26 +610,30 @@ class _JanusOptimizer:
         basis = self._geometry.axes
         return (basis.T * self._geometry.values) @ basis
 
-    def _use_projection(self):
-        return (self._signed and self._gn_pseudo_mode == self._gn_lambda == "auto"
-                and self._gn_ridge == 1.0 and self._continuous() and self._has_components())
+    def _fit_flags(self):
+        has_components = self._has_components()
+        project = (has_components and self._signed and self._continuous
+                   and self._gn_pseudo_mode == self._gn_lambda == "auto" and self._gn_ridge == 1.0)
+        return has_components, project
 
-    def _assemble_gn(self):
+    def _assemble_gn(self, flags=None):
+        has_components, project = flags or self._fit_flags()
+        self._projection = None
         self._geometry = None
         self._last_pseudo_mode = None
-        project = self._use_projection()
+        model = None
         fuse_start = (self._popsize if project and self._fuse_start == "auto"
                       else self._resolve_fuse_start(self._current_window()))
         if len(self._win_x) < max(fuse_start, self._popsize):
             return None
         X = np.array(self._win_x)
-        has_components = self._has_components()
         self._resolve_cmix_w(len(self._win_r[-1]) if has_components else 1)
         try:
             with np.errstate(over="raise", invalid="raise", divide="raise"):
                 if project:
                     self._last_pseudo_mode = "gn_residual"
-                    elite, geometry = fit_projected(X, np.asarray(self._win_r))
+                    model, geometry = fit_projected(X, np.asarray(self._win_r))
+                    elite = model.point if model is not None else None
                 else:
                     elite, geometry = self._fit_local(X, has_components)
                 if self._cmix_pseudo_mode != self._gn_pseudo_mode and self._cmix_mode != "reshape":
@@ -633,19 +646,21 @@ class _JanusOptimizer:
         if elite is None or not np.isfinite(elite).all():
             return None
         self._geometry = geometry
+        self._projection = model
         return np.clip(elite, self._lo_np, self._hi_np)
 
     def _pseudo(self, X, mode):
         return pseudo_metric(X, self._win_f, mode=mode, ridge=self._gn_ridge,
                              pca_k=self._pca_k, target=self._pseudo_target)
 
+    @cached_property
     def _continuous(self):
         return all(isinstance(dist, FloatDistribution) and dist.step is None
                    for dist in self._search_space.values())
 
     def _can_fit_quadratic(self):
         return (self._gn_pseudo_mode == "auto" and len(self._win_x) >= self._d + 2
-                and self._continuous())
+                and self._continuous)
 
     def _fit_local(self, X, has_components):
         pseudo = None
@@ -740,7 +755,10 @@ class _JanusOptimizer:
         if count <= 0 or self._geometry is None:
             return None
         center = self._es.mean
-        if self._cmix_candidate_center == "archive":
+        if (self._cmix_candidate_center == "auto" and self._projection is not None
+                and elite_np is not None):
+            center = elite_np
+        elif self._cmix_candidate_center == "archive":
             centers = self._archive_centers(count)
             if centers:
                 center = np.asarray(centers)
@@ -824,40 +842,77 @@ class _JanusOptimizer:
                       f"cmix_fail={self._cmix_fail}, pseudo={self._last_pseudo_mode}, "
                       f"pca_hit={self._pca_hits}, pca_fail={self._pca_fail}", flush=True)
 
+    def _refine(self, i):
+        """Replace only the next unused CMA slot after a sequential record."""
+        model, self._projection = self._projection, None
+        if (i != self._next_slot or i >= self._popsize // 2 or len(self._unbatched) != i
+                or not self._improved or not self._signed):
+            return False
+        x, errors = self._win_x[-1], self._win_r[-1]
+        if (errors is None or errors.shape != model.residual.shape or not np.any(errors)
+                or np.max(np.abs(x - self._pending_xs[i - 1])) > 32 * np.finfo(float).eps):
+            return False
+        try:
+            with np.errstate(over="raise", invalid="raise", divide="raise"):
+                point = model.refine(x, errors)
+                if point is None or not np.isfinite(point).all():
+                    return False
+                point = self._bounded_elite(np.clip(point, self._lo_np, self._hi_np))
+        except (np.linalg.LinAlgError, FloatingPointError):
+            self._gn_fail += 1
+            return False
+        if np.array_equal(point, x):
+            return False
+        self._pending_xs[i] = point
+        self._projection, self._next_slot = model, i + 1
+        self._n_injected += 1
+        return True
+
     def _generate(self):
+        self._projection = None
         if self._recovery is not None and self._recovery.remaining:
             self._pending_xs = self._recovery.probes(self._rng)
             return
         elite = None
+        has_components, project = self._fit_flags()
         interval = self._fuse_every
         if interval == "auto":
-            ready = len(self._win_x) > self._d if self._has_components() else self._can_fit_quadratic()
-            interval = 1 if ready or self._use_projection() else 4
+            ready = len(self._win_x) > self._d if has_components else self._can_fit_quadratic()
+            interval = 1 if ready or project else 4
         if self._generation % interval == 0:
-            elite = self._assemble_gn()
+            elite = self._assemble_gn((has_components, project))
             if self._cmix_mode == "reshape":
                 self._cmix_shape_C()
         xs = self._es.ask_population()
+        if elite is not None:
+            xs[0] = self._bounded_elite(elite)
+            if self._cmix_candidate_center == "auto":
+                elite = xs[0]
+            self._n_injected += 1
         if self._cmix_mode in ("candidates", "candidate", "portfolio", "hybrid"):
             fraction = self._cmix_candidate_frac
             if fraction == "auto":
                 # A scalar fit can suggest a step long before it estimates
                 # curvature well enough to steer a whole population.
-                fraction = 0.4 if self._last_pseudo_mode == "gn_residual" and self._has_components() else 0.0
+                fraction = 0.4 if self._last_pseudo_mode == "gn_residual" and has_components else 0.0
             count = round(self._popsize * fraction)
             count = max(0, min(self._popsize - 1, count))
             candidates = self._cmix_candidate_samples(count, elite_np=elite)
             if candidates is not None and len(candidates):
                 xs[-len(candidates):] = candidates
-        if elite is not None:
-            xs[0] = self._bounded_elite(elite)
-            self._n_injected += 1
+        # Custom portfolios and concurrent workers keep their original slots.
+        if not self._sequential or self._cmix_candidate_frac != "auto":
+            self._projection = None
+        self._next_slot = 1
         self._pending_xs = xs
 
     def ask(self, idx):
         if self._pending_xs is None:
             self._generate()
-        x = self._pending_xs[idx % self._popsize]
+        idx %= self._popsize
+        if idx and self._projection is not None:
+            self._refine(idx)
+        x = self._pending_xs[idx]
         if not np.all(np.isfinite(x)):
             self._cmix_fail += 1
             x = self._lo_np + self._rng.random(self._d) * (self._hi_np - self._lo_np)

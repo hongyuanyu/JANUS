@@ -134,7 +134,7 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "method", choices=["cma", "cma-restart", "0.3.0", "0.3.1", "0.3.2", "0.3.3", "0.3.4", "0.3.5"]
+        "method", choices=["cma", "cma-restart", "0.3.0", "0.3.1", "0.3.2", "0.3.3", "0.3.4", "0.3.5", "0.3.6", "0.3.7"]
     )
     parser.add_argument("--first-instance", type=int, choices=(101, 111, 121), default=101)
     parser.add_argument(

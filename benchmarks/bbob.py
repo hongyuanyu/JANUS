@@ -72,7 +72,7 @@ def case(spec):
     if SUITE is None:
         import cocoex
 
-        SUITE = cocoex.Suite("bbob", "instances: 91-120", "dimensions: 5,10,20,40")
+        SUITE = cocoex.Suite("bbob", "instances: 91-150", "dimensions: 5,10,20,40")
     p = SUITE.get_problem_by_function_dimension_instance(fid, d, iid)
     assert p.evaluations == 0 and (p.id_function, p.dimension, p.id_instance) == (fid, d, iid)
     fopt = float(p._best_value)
@@ -133,8 +133,15 @@ if __name__ == "__main__":
     import cocoex
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("method", choices=["cma", "cma-restart", "0.3.0", "0.3.1", "0.3.2"])
-    parser.add_argument("--first-instance", type=int, choices=(101, 111), default=101)
+    parser.add_argument(
+        "method", choices=["cma", "cma-restart", "0.3.0", "0.3.1", "0.3.2", "0.3.3"]
+    )
+    parser.add_argument("--first-instance", type=int, choices=(101, 111, 121), default=101)
+    parser.add_argument(
+        "--replicate",
+        action="store_true",
+        help="Use held-back instances 131-150 on f15-24 in 20D and 40D.",
+    )
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--output", type=Path, default=Path("."))
     args = parser.parse_args()
@@ -147,12 +154,12 @@ if __name__ == "__main__":
     )
     args.output.mkdir(parents=True, exist_ok=True)
     path = args.output / (args.method + ".csv")
-    cases = [
-        (args.method, d, fid, iid)
-        for iid in range(args.first_instance, args.first_instance + 10)
-        for d in DIMS
-        for fid in range(1, 25)
-    ]
+    if args.replicate:
+        instances, dims, functions = range(131, 151), (20, 40), range(15, 25)
+    else:
+        instances = range(args.first_instance, args.first_instance + 10)
+        dims, functions = DIMS, range(1, 25)
+    cases = [(args.method, d, f, i) for i in instances for d in dims for f in functions]
     completed = set()
     if path.exists():
         with path.open() as f:

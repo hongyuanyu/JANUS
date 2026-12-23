@@ -34,11 +34,19 @@ def test_probe_and_restart_decisions(improve):
         assert not state.observe([(better, -1.0)] * 8)
         assert state.remaining == state.probe_batches - 1
         best = better
+    scouts = []
     while state.remaining:
         points = state.probes(rng)
         assert np.all((points >= low) & (points <= high))
-        assert (np.count_nonzero(points != best, axis=1) <= 1).all()
-        done = state.observe([(x, 2.0) for x in points])
+        if state.scouting:
+            assert not improve
+            strata = np.floor(len(points) * (points - low) / (high - low))
+            expected = np.broadcast_to(np.arange(len(points))[:, None], strata.shape)
+            np.testing.assert_array_equal(np.sort(strata, axis=0), expected)
+            scouts.append(points[0].copy())
+        else:
+            assert (np.count_nonzero(points != best, axis=1) <= 1).all()
+        done = state.observe([(x, 2.0 + state.remaining) for x in points])
         assert done == (state.remaining == 0)
     center, scale = state.start(rng)
     assert state.restarts == 1
@@ -48,9 +56,54 @@ def test_probe_and_restart_decisions(improve):
         np.testing.assert_array_equal(center, best)
         assert scale == pytest.approx(0.001)
     else:
+        assert len(scouts) == state.probe_batches // 4
+        np.testing.assert_array_equal(center, scouts[-1])
         assert np.all((center > low) & (center < high))
         assert not np.array_equal(center, best)
         assert scale == pytest.approx(1 / 6)
+
+
+def test_joint_search_keeps_best_discovery_across_batches_and_resets():
+    state = ScalarRecovery(np.zeros(3), np.ones(3), 6)
+    rng = np.random.default_rng(3)
+    best = np.full(3, 0.5)
+    for _ in range(state.patience + 1):
+        state.observe([(best, 1.0)] * 6)
+    while not state.scouting:
+        state.observe([(best, 1.0)] * 6)
+    first = state.probes(rng)
+    candidate = first[0].copy()
+    state.observe([(x, 1.1) for x in first])
+    first[:] = 0.0
+    clone = pickle.loads(pickle.dumps(state))
+    while clone.remaining:
+        clone.observe([(best, 2.0)] * 6)
+    mean, _ = clone.start(rng)
+    np.testing.assert_array_equal(mean, candidate)
+    np.testing.assert_array_equal(clone.point, best)
+    for _ in range(clone.patience + 1):
+        clone.observe([(best, 2.0)] * 6)
+    assert clone.scout_point is None and np.isinf(clone.scout_score)
+
+
+def test_joint_improvement_gets_local_refinement():
+    state = ScalarRecovery(np.zeros(4), np.ones(4), 8)
+    rng = np.random.default_rng(6)
+    best = np.full(4, 0.1)
+    for _ in range(state.patience + 1):
+        state.observe([(best, -1.0)] * 8)
+    while not state.scouting:
+        state.observe([(best, -1.0)] * 8)
+    batch = state.probes(rng)
+    state.observe([(x, -2.0) for x in batch])
+    assert not state.scouting
+    assert state.remaining == state.probe_batches - 1
+    while state.remaining:
+        assert not state.scouting
+        state.observe([(best, 0.0)] * 8)
+    mean, scale = state.start(rng)
+    np.testing.assert_array_equal(mean, batch[0])
+    assert scale == pytest.approx(0.001)
 
 
 @pytest.fixture

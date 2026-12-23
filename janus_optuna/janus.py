@@ -51,9 +51,10 @@ def dynamic_normalize_params(params, norm_min=0, norm_max_range=[1, 2]):
     original_range = high - low
     best = {'nm': None, 'sf': None, 'st': None}
     min_dp = float('inf')
-    for nm in [x * 0.01 for x in range(int(norm_max_range[0] * 100), int(norm_max_range[1] * 100) + 1)]:
+    for x in range(int(norm_max_range[0] * 100), int(norm_max_range[1] * 100) + 1):
+        nm = x * 0.01
         sf = (nm - norm_min) / original_range
-        dp = len(str(sf).split('.')[1]) if '.' in str(sf) else 0
+        dp = len(str(sf).partition('.')[2])
         if dp < min_dp:
             min_dp = dp
             best = {'nm': nm, 'sf': sf, 'st': round(step * sf, 10) if step else None}
@@ -428,11 +429,17 @@ class _JanusOptimizer:
         self._archive_cursor = 0
 
         self._param_transforms = {}
+        # Repeated bounds are common in large vector problems. Reuse the scale
+        # within this optimizer while retaining a separate bias per parameter.
+        scales = {}
         for name in self._param_names:
             dist = search_space[name]
             if isinstance(dist, (FloatDistribution, IntDistribution)):
                 low, high = (math.log(dist.low), math.log(dist.high)) if dist.log else (dist.low, dist.high)
-                norm = dynamic_normalize_params({'low': low, 'high': high, 'step': dist.step})
+                key = (high - low, dist.step)
+                if key not in scales:
+                    scales[key] = dynamic_normalize_params({'low': low, 'high': high, 'step': dist.step})
+                norm = scales[key]
                 self._param_transforms[name] = {'bias': low, 'scale': norm['scale'],
                                                  'low': norm['low'], 'high': norm['high']}
         d = len(self._param_names)
@@ -780,7 +787,7 @@ class _JanusOptimizer:
             solutions = [self._unbatched[n] for n in batch]
             recovery = self._recovery
             if recovery is not None and recovery.remaining:
-                # Coordinate probes are not draws from the CMA distribution.
+                # Recovery probes are sampled separately from the CMA distribution.
                 solutions.sort(key=lambda pair: pair[1])
             else:
                 self._es.tell(solutions)  # also ranks in place

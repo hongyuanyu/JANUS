@@ -21,6 +21,16 @@ class JanusCMA(CMA):
         # The optional reshape strategy changes the sampling distribution.
         self._B = self._D = None
 
+    def _eigen_decomposition(self):
+        # A fresh isotropic run already has a known eigensystem. Respect a
+        # supplied covariance and any change made before the first draw.
+        if (self.generation == 0 and self._B is None
+                and np.count_nonzero(self._C) == self._n_dim
+                and np.all(self._C.diagonal() == 1.0)):
+            self._B = self._C.copy()
+            self._D = np.ones(self._n_dim)
+        return super()._eigen_decomposition()
+
     def _sample_solution(self):
         # Applying the diagonal to the random vector first avoids one dense
         # matrix-matrix product per offspring in cmaes 0.13.1.

@@ -112,6 +112,46 @@ def test_rejected_outlier_does_not_inflate_variance():
     assert es.covariance[0, 0] < 1.e-10
 
 
+def test_identity_start_skips_eigensolve_and_respects_custom_covariance(monkeypatch):
+    eigh = np.linalg.eigh
+    calls = []
+
+    def traced(matrix):
+        calls.append(matrix.shape)
+        return eigh(matrix)
+
+    monkeypatch.setattr(np.linalg, "eigh", traced)
+    es = JanusCMA(mean=np.zeros(8), sigma=.2, seed=6, n_max_resampling=0)
+    first = es.ask_population()
+    assert not calls
+    es.tell([(x, float(x @ x)) for x in first])
+    es.ask()
+    assert calls == [(8, 8)]
+    cov = np.array([[1., .3], [.3, 1.]])
+    custom = JanusCMA(mean=np.zeros(2), sigma=.1, seed=7, cov=cov)
+    custom.ask()
+    assert calls[-1] == (2, 2)
+
+
+def test_scale_reuse_preserves_individual_offsets(monkeypatch):
+    from janus_optuna import janus
+
+    original = janus.dynamic_normalize_params
+    calls = []
+
+    def traced(params):
+        calls.append(params)
+        return original(params)
+
+    monkeypatch.setattr(janus, "dynamic_normalize_params", traced)
+    space = {i: optuna.distributions.FloatDistribution(i, i + 5.) for i in range(100)}
+    space[100] = optuna.distributions.FloatDistribution(1., 3.)
+    opt = JanusSampler(seed=17)._new_optimizer(space, [], optuna.study.StudyDirection.MINIMIZE)
+    assert len(calls) == 2
+    for i in range(100):
+        assert opt._from_cma(i, opt._hi_np[i] / 2) == pytest.approx(i + 2.5)
+
+
 def test_backend_draws_and_bounds_agree():
     options = dict(mean=np.zeros(4), sigma=.7, seed=13,
                    bounds=np.tile([-1., 1.], (4, 1)), n_max_resampling=0)

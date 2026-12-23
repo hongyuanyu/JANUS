@@ -1,6 +1,6 @@
 # JANUS 0.3.0 default settings
 
-[0.3.2 adaptive restarts](restarts.md) · [See the 0.3.1 BBOB, MINPACK and regression results.](validation.md)
+[0.3.3 joint exploration](joint-search.md) · [0.3.2 adaptive restarts](restarts.md) · [See the 0.3.1 BBOB, MINPACK and regression results.](validation.md)
 
 Compare the public Optuna sampler against [the 0.2.0 NumPy implementation](https://github.com/hongyuanyu/JANUS/tree/00b348c301ddd93e4de44dec3df05753a8c9c010) with the same per-task budgets. Both use `JanusSampler(seed=seed)`. These are local synthetic tests. They do not measure camera hardware, flight performance or the separate pycma PR.
 

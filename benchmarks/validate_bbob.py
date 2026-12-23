@@ -19,11 +19,16 @@ def load_bbob(directory, method, first_instance):
             hits = [int(row[f"targets{b}"]) for b in BUDGETS]
             assert hits == sorted(hits) and 0 <= min(hits) <= max(hits) <= 51
             calls = int(row["calls"])
+            assert 0 < calls <= max(BUDGETS) * key[0]
             assert calls == (int(row["hit"]) if row["hit"] else max(BUDGETS) * key[0])
             for b, n in zip(BUDGETS, hits):
                 assert (n == 51) == bool(row["hit"] and calls <= b * key[0])
             rows[key] = row
-    assert set(rows) == set(product(DIMS, range(1, 25), range(first_instance, first_instance + 10)))
+    if first_instance == 131:
+        expected = product((20, 40), range(15, 25), range(131, 151))
+    else:
+        expected = product(DIMS, range(1, 25), range(first_instance, first_instance + 10))
+    assert set(rows) == set(expected)
     return rows
 
 
@@ -31,6 +36,8 @@ def groups(data):
     yield "all", list(data.values())
     for d in DIMS:
         yield f"{d}D", [r for (dim, _, _), r in data.items() if dim == d]
+        yield f"{d}D-f15-24", [r for (dim, f, _), r in data.items() if dim == d and f >= 15]
+    yield "f15-24", [r for (_, f, _), r in data.items() if f >= 15]
     for lo, hi in GROUPS:
         yield f"f{lo}-{hi}", [r for (_, f, _), r in data.items() if lo <= f <= hi]
     for fid in range(1, 25):
@@ -38,9 +45,14 @@ def groups(data):
 
 
 def validate(directory, first_instance=101):
-    versions = ("0.3.0", "0.3.1") if first_instance == 101 else ("cma-restart", "0.3.1", "0.3.2")
-    methods = {name: load_bbob(directory, name, first_instance) for name in ("cma", *versions)}
-    for key in methods["cma"]:
+    versions = {
+        101: ("cma", "0.3.0", "0.3.1"),
+        111: ("cma", "cma-restart", "0.3.1", "0.3.2"),
+        121: ("cma", "cma-restart", "0.3.2", "0.3.3"),
+        131: ("0.3.2", "0.3.3"),
+    }[first_instance]
+    methods = {name: load_bbob(directory, name, first_instance) for name in versions}
+    for key in methods[versions[0]]:
         for field in ("seed", "popsize", "init"):
             assert len({rows[key][field] for rows in methods.values()}) == 1, (key, field)
     with (directory / "bbob-summary.csv").open("w", newline="") as dest:
@@ -59,6 +71,10 @@ def validate(directory, first_instance=101):
         )
         for name, data in methods.items():
             for group, rows in groups(data):
+                if not rows:
+                    continue
+                if (first_instance < 121 or first_instance == 131) and group.endswith("f15-24"):
+                    continue
                 for b in BUDGETS:
                     counts = [int(r[f"targets{b}"]) for r in rows]
                     coverage = 100 * sum(counts) / (51 * len(rows))
@@ -84,6 +100,6 @@ def validate(directory, first_instance=101):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("--first-instance", type=int, choices=(101, 111), default=101)
+    parser.add_argument("--first-instance", type=int, choices=(101, 111, 121, 131), default=101)
     args = parser.parse_args()
     validate(args.directory, args.first_instance)

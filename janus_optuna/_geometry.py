@@ -24,6 +24,26 @@ def safe_scale(errors):
     return errors
 
 
+def residual_step(points, errors):
+    """Solve for a step in the span of observed changes, without forming J."""
+    errors = safe_scale(errors)
+    loss = np.einsum("ij,ij->i", errors, errors)
+    if loss.min() == 0 or np.all(errors == errors[0]):
+        return None
+
+    # Inverse loss weights place the reference near good observations without
+    # committing to a single (possibly noisy) measurement.
+    weights = loss.min() / loss
+    weights /= weights.sum()
+    x, r = weights @ points, weights @ errors
+    # For affine residuals, dR = dX @ J.T. Solve dR.T @ w = -r, then
+    # dx = w @ dX. Require two observed changes per independent direction.
+    w, _, rank, _ = np.linalg.lstsq((errors - r).T, -r, rcond=None)
+    if rank == 0 or 2 * rank > len(points) - 1:
+        return None
+    return x + w @ (points - x)
+
+
 def regress(z, y, ridge):
     """Ridge coefficients for centered data, solving on the smaller side."""
     n, d = z.shape

@@ -15,12 +15,13 @@ import janus_optuna
 
 def measure(d, kind, budget, seed):
     rng = np.random.default_rng(72)
-    matrix = rng.standard_normal((d, d)) / np.sqrt(d)
+    rows = 4 if kind == "low_rank" else d
+    matrix = rng.standard_normal((rows, d)) / np.sqrt(d)
     offset = matrix @ rng.uniform(-0.5, 0.5, d)
 
     def objective(x):
         errors = matrix @ x - offset
-        return errors if kind == "residual" else float(errors @ errors)
+        return errors if kind != "scalar" else float(errors @ errors)
 
     start = perf_counter()
     result = janus_optuna.minimize(objective, [(-1.0, 1.0)] * d, max_evals=budget, seed=seed)
@@ -40,3 +41,7 @@ if __name__ == "__main__":
                 rows = [measure(d, kind, 100 * d, seed) for seed in range(1, 8)]
                 w.writerows(rows)
                 print(d, kind, np.median([r[-2] for r in rows]), flush=True)
+        for d in (100, 300):
+            rows = [measure(d, "low_rank", 300, seed) for seed in range(1, 8)]
+            w.writerows(rows)
+            print(d, "low_rank", np.median([r[-2] for r in rows]), flush=True)

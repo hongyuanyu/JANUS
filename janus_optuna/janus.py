@@ -31,7 +31,15 @@ from optuna.search_space import IntersectionSearchSpace
 from optuna.study import StudyDirection
 from optuna.trial import TrialState
 
-from janus_optuna._geometry import Geometry, check_damping, fit_residuals, fit_scalar, regress, safe_scale
+from janus_optuna._geometry import (
+    Geometry,
+    check_damping,
+    fit_residuals,
+    fit_scalar,
+    regress,
+    residual_step,
+    safe_scale,
+)
 from janus_optuna._pareto import _nondominated_indices
 from janus_optuna._restart import ScalarRecovery
 
@@ -263,6 +271,8 @@ class JanusSampler(BaseSampler):
     The default "auto" damping uses the scale and fit error of the local
     residual model. Set gn_lambda and cmix_lambda to numbers for fixed damping.
     By default, only a consistent residual model gets extra metric samples.
+    With automatic settings, low-rank signed errors can also provide one
+    early inverse step per population in continuous high-dimensional spaces.
     Scalar objectives use a single bounded local proposal per refit.
     Stalled continuous scalar searches can probe the incumbent and restart
     within the same evaluation budget.
@@ -819,6 +829,19 @@ class _JanusOptimizer:
             elite = self._assemble_gn()
             if self._cmix_mode == "reshape":
                 self._cmix_shape_C()
+        # Before the window spans parameter space, the same proposal slot
+        # can use a direct inverse fit from signed residual differences.
+        if (elite is None and self._signed and len(self._win_x) <= self._d
+                and self._fuse_start == self._fuse_every == self._gn_window == "auto"
+                and self._gn_pseudo_mode == self._gn_lambda == self._cmix_candidate_frac == "auto"
+                and self._continuous() and self._has_components()):
+            try:
+                with np.errstate(over="raise", invalid="raise", divide="raise"):
+                    step = residual_step(np.asarray(self._win_x), np.asarray(self._win_r))
+                    if step is not None and np.isfinite(step).all():
+                        elite = np.clip(step, self._lo_np, self._hi_np)
+            except (np.linalg.LinAlgError, FloatingPointError):
+                self._gn_fail += 1
         xs = self._es.ask_population()
         if self._cmix_mode in ("candidates", "candidate", "portfolio", "hybrid"):
             fraction = self._cmix_candidate_frac

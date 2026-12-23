@@ -82,7 +82,7 @@ def case(spec):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("method", choices=["cma-restart", "0.3.2", "0.3.3"])
+    parser.add_argument("method", choices=["cma-restart", "0.3.2", "0.3.3", "0.3.4"])
     parser.add_argument("--workers", type=int, default=6)
     parser.add_argument("--output", type=Path, default=Path("."))
     args = parser.parse_args()

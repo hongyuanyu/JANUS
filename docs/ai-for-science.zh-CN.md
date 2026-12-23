@@ -30,7 +30,7 @@ python examples/beam_design.py
 
 设截面的宽度和高度分别为原来的 $w$ 倍和 $h$ 倍，两者的取值范围均为 $[0.5, 2]$。相对质量为 $wh$，相对挠度为 $1/(wh^3)$。当相对挠度不超过 1 时，相对质量的理论最小值为 $2^{-2/3}$，即在这个简化模型中最多可减重 **37.0%**。
 
-在 [Notebook](../examples/beam_design.ipynb) 中调整挠度上限，就能从已有结果中重新筛选方案。在本地运行时，请安装 Matplotlib 并用 Jupyter 打开。也可以在 [Colab](https://colab.research.google.com/github/hongyuanyu/JANUS/blob/main/examples/beam_design.ipynb) 中打开，将源码包 `janus_optuna-0.3.3.tar.gz` 上传至“文件”面板，再运行所有单元格。
+在 [Notebook](../examples/beam_design.ipynb) 中调整挠度上限，就能从已有结果中重新筛选方案。在本地运行时，请安装 Matplotlib 并用 Jupyter 打开。也可以在 [Colab](https://colab.research.google.com/github/hongyuanyu/JANUS/blob/main/examples/beam_design.ipynb) 中打开，将源码包 `janus_optuna-0.3.4.tar.gz` 上传至“文件”面板，再运行所有单元格。
 
 ### 悬臂梁设计对比
 

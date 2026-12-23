@@ -18,7 +18,7 @@ from janus_optuna.janus_moo_cmix import JanusMooCmixSampler
 
 __all__ = ["JanusSampler", "JanusMooCmixSampler", "OptimizeResult", "minimize"]
 
-__version__ = "0.3.1"
+__version__ = "0.3.2"
 
 
 def __getattr__(name):

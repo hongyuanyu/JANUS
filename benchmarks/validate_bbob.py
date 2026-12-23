@@ -1,7 +1,7 @@
 """Validate matching case sets and compute full-budget and anytime BBOB summaries."""
 
+import argparse
 import csv
-import sys
 from itertools import product
 from pathlib import Path
 
@@ -10,7 +10,7 @@ BUDGETS = (20, 50, 100, 200, 500, 1000)
 GROUPS = [(1, 5), (6, 9), (10, 14), (15, 19), (20, 24)]
 
 
-def load_bbob(directory, method):
+def load_bbob(directory, method, first_instance):
     rows = {}
     with (directory / f"{method}.csv").open(newline="") as source:
         for row in csv.DictReader(source):
@@ -23,7 +23,7 @@ def load_bbob(directory, method):
             for b, n in zip(BUDGETS, hits):
                 assert (n == 51) == bool(row["hit"] and calls <= b * key[0])
             rows[key] = row
-    assert set(rows) == set(product(DIMS, range(1, 25), range(101, 111)))
+    assert set(rows) == set(product(DIMS, range(1, 25), range(first_instance, first_instance + 10)))
     return rows
 
 
@@ -37,8 +37,9 @@ def groups(data):
         yield f"f{fid}", [r for (_, f, _), r in data.items() if f == fid]
 
 
-def validate(directory):
-    methods = {name: load_bbob(directory, name) for name in ("cma", "0.3.0", "0.3.1")}
+def validate(directory, first_instance=101):
+    versions = ("0.3.0", "0.3.1") if first_instance == 101 else ("cma-restart", "0.3.1", "0.3.2")
+    methods = {name: load_bbob(directory, name, first_instance) for name in ("cma", *versions)}
     for key in methods["cma"]:
         for field in ("seed", "popsize", "init"):
             assert len({rows[key][field] for rows in methods.values()}) == 1, (key, field)
@@ -81,4 +82,8 @@ def validate(directory):
 
 
 if __name__ == "__main__":
-    validate(Path(sys.argv[1]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("--first-instance", type=int, choices=(101, 111), default=101)
+    args = parser.parse_args()
+    validate(args.directory, args.first_instance)

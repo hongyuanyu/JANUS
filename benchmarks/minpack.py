@@ -81,7 +81,7 @@ def case(args):
     )
     x0 = -2.0 + 4.0 * ref.ask()
     rows = []
-    assert janus_optuna.__version__ in ("0.3.0", "0.3.1")
+    assert janus_optuna.__version__ in ("0.3.0", "0.3.1", "0.3.2")
     for name in ("cma", "scalar", "residual", "trf"):
         vals = []
 

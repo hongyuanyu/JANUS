@@ -33,6 +33,7 @@ from optuna.trial import TrialState
 
 from janus_optuna._geometry import Geometry, check_damping, fit_residuals, fit_scalar, regress, safe_scale
 from janus_optuna._pareto import _nondominated_indices
+from janus_optuna._restart import ScalarRecovery
 
 try:
     from janus_optuna._cma import JanusCMA
@@ -262,6 +263,8 @@ class JanusSampler(BaseSampler):
     residual model. Set gn_lambda and cmix_lambda to numbers for fixed damping.
     By default, only a consistent residual model gets extra metric samples.
     Scalar objectives use a single bounded local proposal per refit.
+    Stalled continuous scalar searches can probe the incumbent and restart
+    within the same evaluation budget.
     """
 
     def __init__(self, x0=None, sigma0=None, seed=None, cma_opts=None,
@@ -370,7 +373,7 @@ class JanusSampler(BaseSampler):
             self._cmix_w_base, self._cmix_w_min, self._cmix_w_max, self._pseudo_mode,
             self._gn_pseudo_mode, self._cmix_pseudo_mode, self._pseudo_target, self._pca_k,
             self._cmix_mode, self._cmix_candidate_frac, self._cmix_candidate_center,
-            self._cmix_candidate_cov, self._verbose,
+            self._cmix_candidate_cov, self._verbose, recover=self._n_jobs == 1,
         )
 
     def before_trial(self, study, trial):
@@ -385,6 +388,8 @@ class JanusSampler(BaseSampler):
 
 
 class _JanusOptimizer:
+    _recovery = None  # Also keeps checkpoints created before 0.3.2 usable.
+
     def __init__(self, search_space, completed_trials, study_direction, x0, sigma0,
                  cma_opts, seed, fuse_every, fuse_start, kappa,
                  gn_window, gn_lambda, gn_ridge, cmix_w, cmix_lambda,
@@ -393,7 +398,7 @@ class _JanusOptimizer:
                  pseudo_target="raw",
                  pca_k="auto", cmix_mode="candidates", cmix_candidate_frac="auto",
                  cmix_candidate_center="mean", cmix_candidate_cov="metric",
-                 verbose=False):
+                 verbose=False, recover=True):
         self._verbose = bool(verbose)
         self._search_space = search_space
         self._param_names = list(sorted(search_space.keys()))
@@ -444,14 +449,10 @@ class _JanusOptimizer:
                 if name in x0:
                     init_mean[i] = float(self._to_cma(name, x0[name]))
         stdev_init = max(float((hi - lo).min()) / 6.0, _EPS) if sigma0 is None else float(sigma0)
-        self._es = JanusCMA(
-            mean=init_mean,
-            sigma=stdev_init,
-            population_size=self._popsize,
-            seed=int(seed) % (2**32 - 1),
-            bounds=np.column_stack((lo, hi)),
-            n_max_resampling=0,  # Keep the original clip-at-bounds policy.
-        )
+        self._es = self._new_es(init_mean, stdev_init, int(seed) % (2**32 - 1))
+        if (recover and self._gn_pseudo_mode == "auto" and cmix_candidate_frac == "auto"
+                and self._continuous()):
+            self._recovery = ScalarRecovery(lo, hi, self._popsize)
 
         self._generation = 0
         self._pending_xs = None
@@ -469,6 +470,22 @@ class _JanusOptimizer:
         self._n_cmix = 0
         self._cmix_fail = 0
         self._cmix_w_eff = None        # resolved numeric weight (set when m is known)
+
+    def _new_es(self, mean, sigma, seed):
+        return JanusCMA(
+            mean=mean, sigma=sigma, population_size=self._popsize, seed=seed,
+            bounds=np.column_stack((self._lo_np, self._hi_np)), n_max_resampling=0,
+        )
+
+    def _restart(self):
+        mean, sigma = self._recovery.start(self._rng)
+        self._es = self._new_es(mean, sigma, int(self._rng.integers(2**32)))
+        # History from other basins must not steer the new local fit. Keep
+        # trial ownership, the evaluation count and the global incumbent.
+        self._win_x.clear()
+        self._win_f.clear()
+        self._win_r.clear()
+        self._geometry = self._last_pseudo_mode = None
 
     def _resolve_cmix_w(self, m):
         """Resolve cmix_w to a numeric weight. 'auto' scales with how overdetermined
@@ -505,6 +522,8 @@ class _JanusOptimizer:
         return int(max(2 * self._popsize, min(200, max(self._popsize, window // 2))))
 
     def _record(self, x, score, residuals, signed):
+        if residuals is not None:
+            self._recovery = None
         if residuals is not None and signed != self._signed:
             # A single model must never mix signed errors with their magnitudes.
             self._win_r = [None] * len(self._win_x)
@@ -595,10 +614,13 @@ class _JanusOptimizer:
         return pseudo_metric(X, self._win_f, mode=mode, ridge=self._gn_ridge,
                              pca_k=self._pca_k, target=self._pseudo_target)
 
+    def _continuous(self):
+        return all(isinstance(dist, FloatDistribution) and dist.step is None
+                   for dist in self._search_space.values())
+
     def _can_fit_quadratic(self):
         return (self._gn_pseudo_mode == "auto" and len(self._win_x) >= self._d + 2
-                and all(isinstance(dist, FloatDistribution) and dist.step is None
-                        for dist in self._search_space.values()))
+                and self._continuous())
 
     def _fit_local(self, X, has_components):
         pseudo = None
@@ -750,9 +772,20 @@ class _JanusOptimizer:
             return
         # Delayed trials can finish out of order. Leave the last partial batch queued.
         numbers = sorted(self._unbatched)
+        if len(numbers) > size:
+            # Delayed results may belong to several populations.
+            self._recovery = None
         for start in range(0, len(numbers) - size + 1, size):
             batch = numbers[start : start + size]
-            self._es.tell([self._unbatched[n] for n in batch])
+            solutions = [self._unbatched[n] for n in batch]
+            recovery = self._recovery
+            if recovery is not None and recovery.remaining:
+                # Coordinate probes are not draws from the CMA distribution.
+                solutions.sort(key=lambda pair: pair[1])
+            else:
+                self._es.tell(solutions)  # also ranks in place
+            if recovery is not None and recovery.observe(solutions):
+                self._restart()
             for n in batch:
                 del self._unbatched[n]
             self._pending_xs = None
@@ -767,6 +800,9 @@ class _JanusOptimizer:
                       f"pca_hit={self._pca_hits}, pca_fail={self._pca_fail}", flush=True)
 
     def _generate(self):
+        if self._recovery is not None and self._recovery.remaining:
+            self._pending_xs = self._recovery.probes(self._rng)
+            return
         elite = None
         interval = self._fuse_every
         if interval == "auto":

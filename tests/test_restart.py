@@ -1,0 +1,137 @@
+"""Recovery uses ordinary, budgeted generations and never drops the incumbent."""
+
+import pickle
+
+import numpy as np
+import optuna
+import pytest
+
+from janus_optuna import JanusSampler, minimize
+from janus_optuna._restart import ScalarRecovery
+
+
+def test_improving_population_prevents_early_restart():
+    state = ScalarRecovery(np.zeros(2), np.ones(2), 3)
+    point = np.full(2, 0.5)
+    for t in range(3 * state.patience):
+        # The first point wins, but the median still improves.
+        assert not state.observe([(point, 0.0), (point, 1 / (t + 1)), (point, 2.0)])
+    assert state.stale == state.remaining == 0
+
+
+@pytest.mark.parametrize("improve", [False, True])
+def test_probe_and_restart_decisions(improve):
+    rng = np.random.default_rng(12)
+    low, high = np.array([0.0, 0.0, 0.0]), np.array([1.0, 1.5, 2.0])
+    best = high / 2
+    state = ScalarRecovery(low, high, 8)
+    for _ in range(state.patience + 1):
+        assert not state.observe([(best, 1.0)] * 8)
+    assert state.remaining == state.probe_batches
+    if improve:
+        state.observe([(best, 1.0)] * 8)
+        better = state.probes(rng)[0]
+        assert not state.observe([(better, -1.0)] * 8)
+        assert state.remaining == state.probe_batches - 1
+        best = better
+    while state.remaining:
+        points = state.probes(rng)
+        assert np.all((points >= low) & (points <= high))
+        assert (np.count_nonzero(points != best, axis=1) <= 1).all()
+        done = state.observe([(x, 2.0) for x in points])
+        assert done == (state.remaining == 0)
+    center, scale = state.start(rng)
+    assert state.restarts == 1
+    assert state.stale == 0 and np.isinf(state.run_best)
+    np.testing.assert_array_equal(state.point, best)
+    if improve:
+        np.testing.assert_array_equal(center, best)
+        assert scale == pytest.approx(0.001)
+    else:
+        assert np.all((center > low) & (center < high))
+        assert not np.array_equal(center, best)
+        assert scale == pytest.approx(1 / 6)
+
+
+@pytest.fixture
+def sampler():
+    pytest.importorskip("cmaes")
+    return JanusSampler(seed=19)
+
+
+def test_plateau_keeps_best_and_exact_budget(sampler):
+    def run():
+        seen = []
+
+        def plateau(x):
+            seen.append(x.copy())
+            return -1.0 if len(seen) == 1 else 1.0
+
+        result = minimize(plateau, [(-2.0, 2.0)] * 2, max_evals=451, seed=42)
+        assert result.nfev == len(seen) == 451
+        assert result.fun == -1.0
+        np.testing.assert_array_equal(result.x, seen[0])
+        return seen
+
+    first = run()
+    np.testing.assert_array_equal(first, run())
+    # One batch sets the best, another 24 show no progress.
+    start = 25 * 6
+    assert np.all(np.count_nonzero(np.asarray(first[start : start + 6]) != first[0], axis=1) <= 1)
+
+
+def test_resume_during_probes_and_clear_stale_fit(sampler):
+    space = {i: optuna.distributions.FloatDistribution(0.0, 1.0) for i in range(2)}
+    opt = sampler._new_optimizer(space, [], optuna.study.StudyDirection.MINIMIZE)
+
+    def advance(o):
+        o._generate()
+        xs = o._pending_xs
+        for i, x in enumerate(xs):
+            o._record(x, 1.0, None, False)
+            o._unbatched[i] = (x, 1.0)
+        o._update_es()
+        return xs
+
+    for _ in range(opt._recovery.patience + 2):
+        advance(opt)
+    assert opt._recovery.remaining > 0
+    copy = pickle.loads(pickle.dumps(opt))
+    old_es = opt._es
+    for _ in range(opt._recovery.remaining):
+        np.testing.assert_array_equal(advance(opt), advance(copy))
+    assert opt._recovery.restarts == 1
+    assert opt._es is not old_es and opt._es.generation == 0
+    assert not (opt._win_x or opt._win_f or opt._win_r or opt._unbatched)
+    assert opt._geometry is None
+    np.testing.assert_array_equal(advance(opt), advance(copy))
+
+
+def test_recovery_in_optuna_maximize(sampler):
+    def plateau(trial):
+        trial.suggest_float("x", 1e-5, 1.0, log=True)
+        return 3.0 if trial.number == 0 else 1.0
+
+    study = optuna.create_study(sampler=sampler, direction="maximize")
+    study.optimize(plateau, n_trials=140)
+    opt = sampler.optimizer_dict[0]
+    assert study.best_trial.number == 0
+    assert opt._recovery.restarts == 1
+    assert opt._recovery.best == -3.0
+    assert len(opt._seen) == 139
+
+
+def test_residuals_and_discrete_spaces_keep_original_policy(sampler):
+    direction = optuna.study.StudyDirection.MINIMIZE
+    for dist in (
+        optuna.distributions.IntDistribution(0, 5),
+        optuna.distributions.FloatDistribution(0.0, 1.0, step=0.1),
+    ):
+        assert sampler._new_optimizer({"x": dist}, [], direction)._recovery is None
+    space = {"x": optuna.distributions.FloatDistribution(0.0, 1.0)}
+    for other in (JanusSampler(n_jobs=2), JanusSampler(cmix_candidate_frac=0.4)):
+        assert other._new_optimizer(space, [], direction)._recovery is None
+    opt = sampler._new_optimizer(space, [], direction)
+    assert opt._recovery is not None
+    opt._record(np.array([0.25]), 0.25, np.array([0.5]), True)
+    assert opt._recovery is None

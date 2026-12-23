@@ -21,18 +21,27 @@ class JanusCMA(CMA):
         # The optional reshape strategy changes the sampling distribution.
         self._B = self._D = None
 
+    def _sample_solution(self):
+        # Applying the diagonal to the random vector first avoids one dense
+        # matrix-matrix product per offspring in cmaes 0.13.1.
+        basis, scales = self._eigen_decomposition()
+        z = self._rng.randn(self._n_dim)
+        return self._mean + self._sigma * (basis @ (scales * z))
+
     def whitened_norm(self, displacement):
         basis, scales = self._eigen_decomposition()
         return np.linalg.norm((basis.T @ displacement) / np.maximum(scales, 1e-15))
 
     def __getstate__(self):
-        # cmaes deliberately omits the random stream when pickling. Restoring
-        # an outstanding Tune batch requires the exact next random draw.
-        state = super().__getstate__()
-        state["janus_rng"] = self._rng
-        return state
+        # cmaes drops the RNG and packs one triangle of the covariance.
+        # Its two halves can differ by a rounding bit after adaptation.
+        # Keep both to resume a pending population exactly, including Tune.
+        return vars(self).copy()
 
     def __setstate__(self, state):
-        rng = state.pop("janus_rng")
-        super().__setstate__(state)
-        self._rng = rng
+        if "janus_rng" in state:  # 0.2 checkpoints
+            rng = state.pop("janus_rng")
+            super().__setstate__(state)
+            self._rng = rng
+        else:
+            vars(self).update(state)

@@ -15,6 +15,20 @@
 
 ## 快速上手
 
+安装 `python -m pip install ".[so]"` 后，可以直接把函数、参数范围和评估预算交给 JANUS。
+
+```python
+from janus_optuna import minimize
+
+result = minimize(lambda x: [x[0] + x[1] - 3, x[0] - x[1] - 1],
+                  bounds=[(-5, 5), (-5, 5)], max_evals=100, seed=0)
+print(result.x, result.fun, result.nfev)
+```
+
+返回一个数时，JANUS 直接最小化这个数。返回一维误差向量时，JANUS 保留误差方向并最小化平方和。上例的解为 `[2, 1]`。默认自动选择局部模型、阻尼和更新频率。[使用说明](docs/residuals.zh-CN.md) · [0.3 版实验与复现](benchmarks/README.zh-CN.md)
+
+首页动图记录的是[早期版本](https://github.com/hongyuanyu/JANUS/tree/1bd04f8c233b4291ab9a955abcdda2d1552b54e2)的搜索过程。当前版本的轨迹和达标次数会有所不同。
+
 在仓库根目录或解压后的源码目录中，按优化目标选择安装命令。
 
 | 优化目标 | 安装命令 | 采样器 | 示例 |
@@ -22,7 +36,7 @@
 | 多目标 | `python -m pip install .` | `JanusMooCmixSampler` | [悬臂梁设计](examples/beam_design.py) · [ZDT1](examples/multi_objective.py) |
 | 单目标 | `python -m pip install ".[so]"` | `JanusSampler` | [冷却曲线拟合](examples/cooling.py) · [平移球函数](examples/single_objective.py) |
 
-多目标示例只需 Optuna 和 NumPy，运行 `python examples/beam_design.py` 即可。单目标示例还需要 PyTorch 和 EvoTorch，安装后运行 `python examples/cooling.py`。[查看两个示例的原理和结果](docs/ai-for-science.zh-CN.md)
+多目标示例只需 Optuna 和 NumPy，运行 `python examples/beam_design.py` 即可。单目标示例使用基于 NumPy 的 cmaes，安装单目标依赖后运行 `python examples/cooling.py`。[查看两个示例的原理和结果](docs/ai-for-science.zh-CN.md)
 
 <details>
 <summary>接入自己的 Optuna 目标函数</summary>
@@ -38,17 +52,17 @@ def objective(trial):
     slope = trial.suggest_float("slope", -5.0, 5.0)
     offset = trial.suggest_float("offset", -2.0, 2.0)
     prediction = slope * np.array([0.0, 1.0, 2.0]) + offset
-    errors = (prediction - np.array([1.0, 2.9, 5.1])) ** 2
-    trial.set_user_attr("component_losses", errors.tolist())
-    return float(errors.mean())
+    errors = prediction - np.array([1.0, 2.9, 5.1])
+    trial.set_user_attr("signed_residuals", errors.tolist())
+    return float((errors**2).mean())
 
 study = optuna.create_study(direction="minimize", sampler=JanusSampler(seed=0))
 study.optimize(objective, n_trials=200)
 print(study.best_params, study.best_value)
 ```
 
-- **分项损失**应为非负的有限数，项数和顺序在每次试验中保持一致。如果只有一个总分，可省略 `component_losses`，JANUS 会根据近期得分拟合局部模型。
-- **搜索空间**中至少要有两个参与优化的数值参数，在每次试验中使用相同的名称和取值范围。单目标采样器对其余参数独立采样。多目标优化时，如果各次试验共有的参数中包含类别变量，则由 NSGA-II 生成候选解。
+- **误差分量**优先用 `signed_residuals` 保留正负号。只有非负分项损失时使用 `component_losses`。每次评估保持分量的数量和顺序一致。只有总分时直接返回标量。
+- **搜索空间**中，单目标优化需要至少一个可变的数值参数，多目标引导采样需要至少两个，在每次试验中使用相同的名称和取值范围。单目标采样器对其余参数独立采样。多目标优化时，如果各次试验共有的参数中包含类别变量，则由 NSGA-II 生成候选解。
 
 多目标优化时，让目标函数返回元组，在 `directions` 中依次指定每个指标的优化方向。下例同时最小化误差、最大化得分。
 
@@ -74,7 +88,7 @@ print(len(study.best_trials))
 <details>
 <summary>安装 Wheel 或通过 OptunaHub 加载采样器</summary>
 
-下载 Wheel 后，运行 `python -m pip install janus_optuna-0.2.0-py3-none-any.whl`。OptunaHub 已收录[单目标采样器](https://hub.optuna.org/samplers/janus/)和[多目标采样器](https://hub.optuna.org/samplers/janus_moo/)，版本可能与本仓库不同。如需 v0.2.0 对帕累托支配关系的修复和仅凭总分生成候选解的功能，请用本仓库的源码或 Wheel 安装。
+在包含安装包的目录运行 `python -m pip install "janus_optuna-0.3.0-py3-none-any.whl[so]"`。OptunaHub 的[单目标采样器](https://hub.optuna.org/samplers/janus/)和[多目标采样器](https://hub.optuna.org/samplers/janus_moo/)独立发布。
 
 ```bash
 python -m pip install optunahub optuna numpy

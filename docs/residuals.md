@@ -4,6 +4,15 @@
 
 A red channel target of 100 gives predictions of 98 and 102 the same squared error of 4. The residuals are −2 and +2. Preserving their signs lets JANUS estimate how each parameter moves each error. It fits this Jacobian from past evaluations without calling the simulator again.
 
+## Automatic settings
+
+Use `from janus_optuna import minimize` for bounded continuous parameters. The objective receives a 1-D NumPy array. A scalar is minimized directly. A fixed-length 1-D vector is minimized as a sum of squares. The result contains the best evaluated point `x`, its score `fun` and the number of calls `nfev`. A partial final population counts toward the exact evaluation budget.
+
+- **Residuals and components.** Damping follows mean curvature times the unexplained fraction of residual variation, floored at 10⁻⁶. Rescaling every error by the same constant rescales the curvature and damping together. The objective still determines relative component weights.
+- **Refitting.** After warm-up, the single-objective sampler refits every generation if the entire window contains consistent residuals and the sample count exceeds the parameter dimension. Otherwise it attempts a fit every four generations. The default window accounts for both parameter and residual dimensions.
+- **Scalar scores.** The default continuous model uses a regularized local quadratic and follows positive curvature. Discrete parameters and insufficient observations use a linear fallback. Degenerate fits can leave the slots to the host.
+- **Overrides.** In `JanusSampler`, supply numeric `gn_lambda`, `cmix_lambda`, `gn_window` or `fuse_every` to override the defaults. Use `pseudo_mode="linear"` to request a linear scalar model. Use a fresh study when comparing versions as seeded paths can change.
+
 ## Optuna
 
 From this checkout, use `python -m pip install ".[so]"` for single-objective studies. The NumPy-based `cmaes` package supplies the population update. Multi-objective studies need only `python -m pip install .`. Both samplers can use the signed errors below.
@@ -40,7 +49,7 @@ tune.report({"loss": float(r @ r), "signed_residuals": r.tolist()})
 
 Use `search` as the `search_alg` in `tune.TuneConfig`. The example uses `ConcurrencyLimiter` to batch one population at a time. The adapter matches trial IDs and saves the vector before Optuna closes each trial. A scored report with a missing, nonfinite or incorrectly sized vector produces a warning and a failed Optuna trial. The Ray result grid can still contain that trial. Use `points_to_evaluate` to score initial points. For scalar-only trials use Ray's regular `OptunaSearch`.
 
-**Paired comparison.** Both searchers used the same `JanusSampler` with cmaes 0.13.1, initial points and 160 evaluations per seed. Across seeds 0–9, median best sum of squares was 0.10227 with scalar feedback and 0.00797 with signed residuals. Signed feedback had lower loss in 10 of 10 pairs. [All runs](../assets/ray-signed-vs-scalar.csv)
+**Paired comparison.** Both searchers used the same `JanusSampler` with cmaes 0.13.1, initial points and 160 evaluations per seed. Across seeds 0–9, median best sum of squares was 0.03027 with scalar feedback and 1.62 × 10⁻³¹ with signed residuals. This noiseless linear fit reaches floating-point precision. Signed feedback had lower loss in 10 of 10 pairs. [All runs](../assets/ray-signed-vs-scalar.csv)
 
 Separately, a two-CPU local Ray 2.61.0 run verified the parameters, score and 72 residuals for each of 50 trials. The adapter uses Ray's internal trial mapping. Run `tests/test_ray_tune.py` when upgrading Ray. Residuals enter the logs and checkpoints, so report only the errors needed for calibration.
 

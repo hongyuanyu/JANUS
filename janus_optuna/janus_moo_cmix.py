@@ -10,6 +10,7 @@ from optuna.search_space import IntersectionSearchSpace
 from optuna.study import StudyDirection
 from optuna.trial import FrozenTrial, TrialState
 
+from janus_optuna._geometry import Geometry, check_damping, fit_residuals, regress, safe_scale
 from janus_optuna._pareto import _nondominated_indices
 
 _EPS = 1e-12
@@ -32,15 +33,14 @@ def _fit_diag_quadratic_metric(X: np.ndarray, y: np.ndarray, ridge: float) -> np
         return None
 
     Z, _mu, sd = _standardize(X)
-    design = np.c_[np.ones(Z.shape[0]), Z, 0.5 * Z * Z]
-    penalty = float(ridge) * np.eye(design.shape[1])
-    penalty[0, 0] = 0.0
+    design = np.c_[Z, 0.5 * Z * Z]
+    # Center to eliminate the unpenalized intercept before the ridge solve.
     try:
-        coef = np.linalg.solve(design.T @ design + penalty, design.T @ y)
+        coef = regress(design - design.mean(axis=0), y - y.mean(), ridge)
     except np.linalg.LinAlgError:
         return None
 
-    hdiag = np.maximum(np.abs(coef[1 + Z.shape[1]:]), _EPS) / (sd * sd)
+    hdiag = np.maximum(np.abs(coef[Z.shape[1]:]), _EPS) / (sd * sd)
     return np.diag(hdiag)
 
 
@@ -62,11 +62,9 @@ def _fit_residual_jacobian(
     Z, _mu, sd = _standardize(X)
     S = S - S.mean(axis=0)
     try:
-        AinvZt = np.linalg.solve(Z.T @ Z + float(ridge) * np.eye(Z.shape[1]), Z.T)
+        J = regress(Z, S, ridge).T / sd
     except np.linalg.LinAlgError:
         return None
-    W = (AinvZt @ S).T
-    J = W / sd[None, :]
     return J if np.isfinite(J).all() else None
 
 
@@ -139,7 +137,7 @@ class JanusMooCmixSampler(NSGAIISampler):
         cmix_prob: float = 0.02,
         cmix_window: int | str = "auto",
         cmix_ridge: float = 1.0,
-        cmix_lambda: float = 1.0,
+        cmix_lambda: float | str = "auto",
         cmix_sigma: float = 0.002,
         cmix_start_generation: int = 3,
         cmix_start_trial: int | None = 100,
@@ -153,7 +151,9 @@ class JanusMooCmixSampler(NSGAIISampler):
         self._cmix_prob = float(cmix_prob)
         self._cmix_window = 3 * int(population_size) if str(cmix_window).lower() == "auto" else int(cmix_window)
         self._cmix_ridge = float(cmix_ridge)
-        self._cmix_lambda = float(cmix_lambda)
+        if not np.isfinite(self._cmix_ridge) or self._cmix_ridge < 0:
+            raise ValueError("cmix_ridge must be finite and nonnegative.")
+        self._cmix_lambda = check_damping(cmix_lambda)
         self._cmix_sigma = float(cmix_sigma)
         if cmix_start_trial is None:
             self._cmix_start_trial = max(self._cmix_window, max(0, int(cmix_start_generation)) * int(population_size))
@@ -220,7 +220,8 @@ class JanusMooCmixSampler(NSGAIISampler):
         if len(rows) < 4:
             return None
         X = np.asarray(rows, dtype=float)
-        metric = None
+        z, _, sd = _standardize(X)
+        geometry = None
         # Fit one representation across the entire window. Mixing signed errors
         # and magnitudes would introduce artificial changes at sign crossings.
         for key in dict.fromkeys(("signed_residuals", self._component_attr)):
@@ -228,29 +229,44 @@ class JanusMooCmixSampler(NSGAIISampler):
                 components = np.asarray([t.user_attrs[key] for t in used_trials], dtype=float)
             except (KeyError, TypeError, ValueError, OverflowError):
                 continue
-            if components.ndim != 2 or not np.isfinite(components).all():
+            if components.ndim != 2 or not components.size or not np.isfinite(components).all():
                 continue
             signed = key == "signed_residuals"
-            metric = _fit_component_metric(X, components, self._cmix_ridge, signed=signed)
-            if metric is not None:
+            if not signed and np.any(components < 0):
+                continue
+            errors = components if signed else np.sqrt(components)
+            if self._cmix_lambda == "auto":
+                errors = safe_scale(errors)
+            try:
+                with np.errstate(over="raise", invalid="raise", divide="raise"):
+                    fit = fit_residuals(z, sd, errors, self._cmix_ridge)
+            except (np.linalg.LinAlgError, FloatingPointError):
+                continue
+            if fit is not None:
+                _, geometry = fit
                 self._last_cmix_mode = "signed_residuals" if signed else "component_losses"
                 break
-        if metric is None and self._scalar_fallback in ("diag_quadratic", "diagq", "quad"):
+        if geometry is None and self._scalar_fallback in ("diag_quadratic", "diagq", "quad"):
             values = self._losses(study, used_trials).mean(axis=1)
             metric = _fit_diag_quadratic_metric(X, values, self._cmix_ridge)
-            self._last_cmix_mode = "diag_quadratic"
-        if metric is None:
+            if metric is not None:
+                geometry = Geometry.from_metric(metric)
+                self._last_cmix_mode = "diag_quadratic"
+        if geometry is None:
             self._last_cmix_mode = "none"
             return None
 
         center = self._choose_center(study, used_trials, param_names, transforms)
         if center is None:
             center = X.mean(axis=0)
-        cov = _inverse_metric_cov(metric, self._cmix_lambda, self._cmix_sigma)
-        if cov is None:
-            return None
+        trace = max(self._cmix_sigma, _EPS)**2 * len(param_names)
         for _ in range(8):
-            sample = self._cmix_rng.multivariate_normal(center, cov)
+            noise = self._cmix_rng.standard_normal(len(param_names))
+            try:
+                with np.errstate(over="raise", invalid="raise", divide="raise"):
+                    sample = center + geometry.transform(noise, self._cmix_lambda, trace, jitter=1e-8)
+            except (np.linalg.LinAlgError, FloatingPointError):
+                return None
             sample = np.clip(sample, 0.0, 1.0)
             params = self._from_norm_vector(sample, search_space, param_names, transforms)
             if params is not None:
@@ -272,14 +288,17 @@ class JanusMooCmixSampler(NSGAIISampler):
             if not np.isfinite(low) or not np.isfinite(high) or high <= low:
                 return None
             transforms[name] = {
-                "low": low,
-                "high": high,
+                "low": np.log(low) if dist.log else low,
+                "high": np.log(high) if dist.log else high,
+                "log": dist.log,
                 "step": getattr(dist, "step", None),
                 "is_int": isinstance(dist, IntDistribution),
             }
         return transforms
 
     def _to_norm(self, value: Any, transform: dict[str, Any]) -> float:
+        if transform["log"]:
+            value = np.log(value)
         return (float(value) - transform["low"]) / (transform["high"] - transform["low"])
 
     def _from_norm_vector(
@@ -294,9 +313,11 @@ class JanusMooCmixSampler(NSGAIISampler):
             transform = transforms[name]
             value = transform["low"] + float(sample[idx]) * (transform["high"] - transform["low"])
             dist = search_space[name]
+            if transform["log"]:
+                value = float(np.exp(value))
             step = transform.get("step")
             if step is not None:
-                value = transform["low"] + round((value - transform["low"]) / float(step)) * float(step)
+                value = dist.low + round((value - dist.low) / float(step)) * float(step)
             if transform["is_int"]:
                 value = round(value)
                 value = int(min(max(value, dist.low), dist.high))

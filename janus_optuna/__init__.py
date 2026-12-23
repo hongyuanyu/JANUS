@@ -13,11 +13,12 @@ from the repository root with ``python -m pip install ".[so]"``. The
 multi-objective sampler needs only Optuna and NumPy.
 """
 
+from janus_optuna._minimize import OptimizeResult, minimize
 from janus_optuna.janus_moo_cmix import JanusMooCmixSampler
 
-__all__ = ["JanusSampler", "JanusMooCmixSampler"]
+__all__ = ["JanusSampler", "JanusMooCmixSampler", "OptimizeResult", "minimize"]
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 
 def __getattr__(name):

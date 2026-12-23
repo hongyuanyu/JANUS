@@ -37,7 +37,7 @@ def trainable(config):
 
 def make_sampler(seed):
     return JanusSampler(
-        seed=seed, n_startup_trials=POPULATION, cma_opts={"popsize": POPULATION}, gn_window=80
+        seed=seed, n_startup_trials=POPULATION, cma_opts={"popsize": POPULATION}
     )
 
 

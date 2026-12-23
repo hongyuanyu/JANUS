@@ -1,0 +1,145 @@
+"""Linear algebra shared by the JANUS samplers. No optimizer dependencies."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+
+def check_damping(value):
+    if value == "auto":
+        return value
+    value = float(value)
+    if not np.isfinite(value) or value < 0:
+        raise ValueError("Damping must be 'auto' or a finite nonnegative number.")
+    return value
+
+
+def safe_scale(errors):
+    """Preserve relative weights while avoiding extreme squares in auto mode."""
+    magnitude = np.max(np.abs(errors))
+    if magnitude and (magnitude < 1e-80 or magnitude > 1e80):
+        return errors / magnitude
+    return errors
+
+
+def regress(z, y, ridge):
+    """Ridge coefficients for centered data, solving on the smaller side."""
+    n, d = z.shape
+    if ridge == 0:
+        return np.linalg.lstsq(z, y, rcond=None)[0]
+    if n < d:
+        return z.T @ np.linalg.solve(z @ z.T + ridge * np.eye(n), y)
+    return np.linalg.solve(z.T @ z + ridge * np.eye(d), z.T @ y)
+
+
+@dataclass
+class Geometry:
+    """Eigenpairs of J.T @ J, with implicit zero eigenvalues outside the basis."""
+
+    axes: np.ndarray  # orthonormal rows
+    values: np.ndarray
+    auto: float
+
+    @classmethod
+    def from_metric(cls, metric):
+        values, axes = np.linalg.eigh(metric)
+        return cls(axes.T, np.maximum(values, 0.0), 1.0)
+
+    @classmethod
+    def from_jacobian(cls, jac, uncertainty):
+        m, d = jac.shape
+        if 2 * m < d:
+            _, s, axes = np.linalg.svd(jac, full_matrices=False)
+            result = cls(axes, s**2, 0.0)
+        else:
+            result = cls.from_metric(jac.T @ jac)
+        # Both curvature and damping scale quadratically with the residual units.
+        result.auto = max(1e-6, uncertainty) * (result.values.sum() / d)
+        return result
+
+    def _denominator(self, damping):
+        lam = self.auto if damping == "auto" else damping
+        return self.values + lam, lam
+
+    def step(self, gradient, damping):
+        """For a residual fit the gradient lies in the span of the rows of J."""
+        denom, _ = self._denominator(damping)
+        if np.any(denom <= 0) or not np.isfinite(denom).all():
+            raise np.linalg.LinAlgError("Singular local model")
+        return -self.axes.T @ ((self.axes @ gradient) / denom)
+
+    def _variances(self, damping, trace):
+        denom, lam = self._denominator(damping)
+        missing = self.axes.shape[1] - len(self.values)
+        if np.any(denom <= 0) or not np.isfinite(denom).all() or (missing and lam <= 0):
+            raise np.linalg.LinAlgError("Singular exploration metric")
+        # Relative weights avoid overflow when the curvature is very small.
+        weights = (lam if missing else denom.min()) / denom
+        scale = trace / (weights.sum() + missing)
+        return weights * scale, scale if missing else 0.0
+
+    def transform(self, noise, damping, trace, jitter=0.0):
+        """Apply the symmetric square root, retaining isotropic null-space noise."""
+        weights, complement = self._variances(damping, trace)
+        base = np.sqrt(complement + jitter)
+        shift = np.sqrt(weights + jitter) - base
+        return base * noise + ((noise @ self.axes.T) * shift) @ self.axes
+
+    def covariance(self, damping, trace):
+        weights, complement = self._variances(damping, trace)
+        result = (self.axes.T * (weights - complement)) @ self.axes
+        result.flat[::result.shape[0] + 1] += complement
+        return result
+
+
+def fit_scalar(points, scores, ridge):
+    """Local quadratic with an isotropic trend and a regularized curvature correction.
+
+    The model is anchored at the best observation. Its kernel avoids building
+    all d(d+1)/2 quadratic features. Only positive curvature guides the step.
+    """
+    n, d = points.shape
+    if n < d + 2:
+        return None
+    best = np.argmin(scores)
+    delta = points - points[best]
+    radius = np.sqrt(np.sum(delta**2) / n)
+    y = scores - scores[best]
+    if radius == 0 or y.max() == 0:
+        return None
+    y = y / y.max()
+    z = delta / radius
+    gram = z @ z.T
+    trend = np.column_stack((z, 0.5 * np.diag(gram)))
+    if np.linalg.matrix_rank(trend) < d + 1:
+        return None
+    system = np.zeros((n + d + 1, n + d + 1))
+    system[:n, :n] = 0.5 * gram**2 + (ridge / n) * np.eye(n)
+    system[:n, n:] = trend
+    system[n:, :n] = trend.T
+    coeff = np.linalg.solve(system, np.r_[y, np.zeros(d + 1)])
+    hess = z.T @ (coeff[:n, None] * z) + coeff[-1] * np.eye(d)
+    geo = Geometry.from_metric(hess / radius**2)
+    peak = geo.values.max()
+    if peak <= 0:
+        return None
+    keep = geo.values > 1e-10 * peak
+    axes = geo.axes[keep]
+    gradient = axes.T @ (axes @ (coeff[n:-1] / radius))
+    geo.auto = peak * 1e-6
+    return gradient, geo
+
+
+def fit_residuals(z, sd, residuals, ridge):
+    """Use the unexplained fraction of residual variation as relative damping."""
+    if np.all(residuals == residuals[0]):
+        return None
+    centered = residuals - residuals.mean(axis=0)
+    coef = regress(z, centered, ridge)
+    jac = coef.T / sd
+    if not np.any(jac):
+        return None
+    uncertainty = np.sum((centered - z @ coef)**2) / np.sum(centered**2)
+    return jac, Geometry.from_jacobian(jac, uncertainty)

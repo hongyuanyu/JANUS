@@ -4,8 +4,8 @@ JANUS sampler with the NumPy-based cmaes backend.
 Unified Gauss-Newton metric framework: ONE estimated Jacobian J drives BOTH
 halves of the search.
 
-  EXPLOIT (unchanged from mosaic_gn): a GN/LM elite
-      Δ = −(JᵀJ + λI)⁻¹ Jᵀ s,  x_b + tΔ
+  EXPLOIT: a damped Gauss-Newton candidate
+      Δ = −(JᵀJ + λI)⁻¹ Jᵀ s,  x_b + Δ
   is assembled and BOUNDED-injected (whitened step ‖z‖ clipped to κ√d).
 
   EXPLORE (CMIX): the SAME GN curvature metric creates a
@@ -31,6 +31,7 @@ from optuna.search_space import IntersectionSearchSpace
 from optuna.study import StudyDirection
 from optuna.trial import TrialState
 
+from janus_optuna._geometry import Geometry, check_damping, fit_residuals, fit_scalar, regress, safe_scale
 from janus_optuna._pareto import _nondominated_indices
 
 try:
@@ -109,9 +110,8 @@ def _positive_hessian_metric(H, mode, fit_r2=0.0):
 
 
 def _linear_pseudo(Z, y, sd, ridge):
-    n, d = Z.shape
     try:
-        w = np.linalg.solve(Z.T @ Z + float(ridge) * np.eye(d), Z.T @ y)
+        w = regress(Z, y, ridge)
     except np.linalg.LinAlgError:
         return None
     if not np.all(np.isfinite(w)):
@@ -123,10 +123,10 @@ def _linear_pseudo(Z, y, sd, ridge):
 
 def _fit_full_quadratic(Z, y, sd, ridge):
     n, d = Z.shape
+    if n < d * (d + 3) // 2 + 2:
+        return None
     iu = np.triu_indices(d)
     Phi = np.concatenate([Z, Z[:, iu[0]] * Z[:, iu[1]]], axis=1)
-    if n < Phi.shape[1] + 2:
-        return None
     try:
         coef = np.linalg.solve(Phi.T @ Phi + float(ridge) * np.eye(Phi.shape[1]), Phi.T @ y)
     except np.linalg.LinAlgError:
@@ -253,21 +253,23 @@ def pseudo_metric(X, f, mode="linear", ridge=1.0, pca_k="auto", target="raw"):
 class JanusSampler(BaseSampler):
     """CMA-ES with Jacobian-guided proposals for a single Optuna objective.
 
-    Use at least two shared numerical parameters. Store signed errors in
+    Use one or more shared numerical parameters. Store signed errors in
     trial.user_attrs["signed_residuals"] before squaring them. Alternatively
     supply nonnegative component_losses or just the scalar objective.
     x0 maps names to starting values in the original search space. sigma0
     sets the initial step size in normalized CMA-ES coordinates.
+    The default "auto" damping uses the scale and fit error of the local
+    residual model. Set gn_lambda and cmix_lambda to numbers for fixed damping.
     """
 
     def __init__(self, x0=None, sigma0=None, seed=None, cma_opts=None,
                  n_startup_trials=1, independent_sampler=None,
                  warn_independent_sampling=True, n_jobs=1,
-                 fuse_every=4, fuse_start="auto", kappa=1.0,
-                 gn_window="auto", gn_lambda=1.0, gn_ridge=1.0,
-                 cmix_w="auto", cmix_lambda=1.0,
+                 fuse_every="auto", fuse_start="auto", kappa=1.0,
+                 gn_window="auto", gn_lambda="auto", gn_ridge=1.0,
+                 cmix_w="auto", cmix_lambda="auto",
                  cmix_w_base=0.5, cmix_w_min=0.01, cmix_w_max=0.20,
-                 pseudo_mode="linear", gn_pseudo_mode=None, cmix_pseudo_mode=None,
+                 pseudo_mode="auto", gn_pseudo_mode=None, cmix_pseudo_mode=None,
                  pseudo_target="raw",
                  pca_k="auto", cmix_mode="portfolio", cmix_candidate_frac=0.4,
                  cmix_candidate_center="mean", cmix_candidate_cov="metric",
@@ -277,8 +279,11 @@ class JanusSampler(BaseSampler):
                 "JanusSampler needs cmaes. Install the 'so' extra "
                 "with pip install '.[so]' from the repository root."
             ) from _backend_error
-        if n_jobs < 1 or fuse_every < 1:
-            raise ValueError("n_jobs and fuse_every must be positive.")
+        if not np.isfinite(gn_ridge) or gn_ridge < 0:
+            raise ValueError("gn_ridge must be finite and nonnegative.")
+        if n_jobs < 1 or (fuse_every != "auto" and (
+                not isinstance(fuse_every, (int, np.integer)) or fuse_every < 1)):
+            raise ValueError("Use positive n_jobs and a positive integer or 'auto' for fuse_every.")
         if sigma0 is not None and (not np.isfinite(sigma0) or sigma0 <= 0):
             raise ValueError("sigma0 must be positive and finite.")
         self._verbose = bool(verbose)
@@ -297,10 +302,10 @@ class JanusSampler(BaseSampler):
         self._fuse_start = fuse_start
         self._kappa = kappa
         self._gn_window = gn_window
-        self._gn_lambda = gn_lambda
+        self._gn_lambda = check_damping(gn_lambda)
         self._gn_ridge = gn_ridge
         self._cmix_w = cmix_w
-        self._cmix_lambda = cmix_lambda
+        self._cmix_lambda = check_damping(cmix_lambda)
         self._cmix_w_base = cmix_w_base
         self._cmix_w_min = cmix_w_min
         self._cmix_w_max = cmix_w_max
@@ -331,7 +336,7 @@ class JanusSampler(BaseSampler):
 
     def sample_relative(self, study, trial, search_space):
         self._raise_error_if_multi_objective(study)
-        if len(search_space) <= 1:
+        if not search_space:
             return {}
         completed = self._get_trials(study)
         if len(completed) < self._n_startup_trials:
@@ -341,22 +346,23 @@ class JanusSampler(BaseSampler):
 
         opt = self.optimizer_dict.get(thread_id)
         if opt is None or opt._search_space != search_space:
-            opt = _JanusOptimizer(search_space, completed, study.direction, self._x0,
-                                 self._sigma0, self._cma_opts, self._seed + thread_id,
-                                 self._fuse_every, self._fuse_start, self._kappa,
-                                 self._gn_window, self._gn_lambda, self._gn_ridge,
-                                 self._cmix_w, self._cmix_lambda,
-                                 self._cmix_w_base, self._cmix_w_min, self._cmix_w_max,
-                                 self._pseudo_mode, self._gn_pseudo_mode,
-                                 self._cmix_pseudo_mode, self._pseudo_target,
-                                 self._pca_k, self._cmix_mode, self._cmix_candidate_frac,
-                                 self._cmix_candidate_center, self._cmix_candidate_cov,
-                                 self._verbose)
+            opt = self._new_optimizer(search_space, completed, study.direction, thread_id)
         else:
             opt._completed_trials = completed
         opt._update_es()
         self.optimizer_dict[thread_id] = opt
         return opt.ask(trial.number % popsize)
+
+    def _new_optimizer(self, search_space, completed, direction, thread_id=0):
+        return _JanusOptimizer(
+            search_space, completed, direction, self._x0, self._sigma0, self._cma_opts,
+            self._seed + thread_id, self._fuse_every, self._fuse_start, self._kappa,
+            self._gn_window, self._gn_lambda, self._gn_ridge, self._cmix_w, self._cmix_lambda,
+            self._cmix_w_base, self._cmix_w_min, self._cmix_w_max, self._pseudo_mode,
+            self._gn_pseudo_mode, self._cmix_pseudo_mode, self._pseudo_target, self._pca_k,
+            self._cmix_mode, self._cmix_candidate_frac, self._cmix_candidate_center,
+            self._cmix_candidate_cov, self._verbose,
+        )
 
     def before_trial(self, study, trial):
         self._independent_sampler.before_trial(study, trial)
@@ -411,8 +417,9 @@ class _JanusOptimizer:
         for name in self._param_names:
             dist = search_space[name]
             if isinstance(dist, (FloatDistribution, IntDistribution)):
-                norm = dynamic_normalize_params({'low': dist.low, 'high': dist.high, 'step': dist.step})
-                self._param_transforms[name] = {'bias': dist.low, 'scale': norm['scale'],
+                low, high = (math.log(dist.low), math.log(dist.high)) if dist.log else (dist.low, dist.high)
+                norm = dynamic_normalize_params({'low': low, 'high': high, 'step': dist.step})
+                self._param_transforms[name] = {'bias': low, 'scale': norm['scale'],
                                                  'low': norm['low'], 'high': norm['high']}
         d = len(self._param_names)
         self._d = d
@@ -446,7 +453,7 @@ class _JanusOptimizer:
         self._n_injected = 0
         self._last_clip = 0.0
         self._gn_fail = 0
-        self._last_JtJ = None          # numpy [d,d], set fresh each GN assembly
+        self._geometry = None
         self._last_pseudo_mode = None
         self._pca_hits = 0
         self._pca_fail = 0
@@ -476,9 +483,10 @@ class _JanusOptimizer:
             return int(max(self._popsize, setting))
         min_window = max(4 * self._popsize, 80)
         if m is None:
-            target = max(min_window, 300)
+            target = 2 * self._d if self._gn_pseudo_mode == "auto" else 300
         else:
-            target = max(min_window, 3 * int(m))
+            # More observations per point need not delay the first useful fit.
+            target = 3 * min(self._d, int(m))
         return int(min(max(target, min_window), 1200))
 
     def _resolve_fuse_start(self, window):
@@ -486,6 +494,20 @@ class _JanusOptimizer:
         if not (isinstance(setting, str) and setting.lower() == "auto"):
             return int(max(self._popsize, min(int(setting), window)))
         return int(max(2 * self._popsize, min(200, max(self._popsize, window // 2))))
+
+    def _record(self, x, score, residuals, signed):
+        if residuals is not None and signed != self._signed:
+            # A single model must never mix signed errors with their magnitudes.
+            self._win_r = [None] * len(self._win_x)
+            self._signed = signed
+            self._geometry = None
+        if self._last_pseudo_mode == "gn_residual" and self._win_r:
+            previous = self._win_r[-1]
+            if residuals is None or previous is None or len(previous) != len(residuals):
+                self._geometry = None
+        self._win_x.append(x)
+        self._win_r.append(residuals)
+        self._win_f.append(score)
 
     def _harvest(self):
         for t in self._completed_trials:
@@ -506,17 +528,12 @@ class _JanusOptimizer:
                 raw = t.user_attrs.get("rae")
             try:
                 residuals = np.asarray(raw, dtype=float)
-                if residuals.ndim != 1 or not residuals.size or not np.isfinite(residuals).all():
+                if (residuals.ndim != 1 or not residuals.size or not np.isfinite(residuals).all()
+                        or (not signed and np.any(residuals < 0))):
                     residuals = None
             except (ValueError, TypeError, OverflowError):
                 residuals = None
-            if residuals is not None and signed != self._signed:
-                # Preserve scalar history, but never fit a mix of r and |r|.
-                self._win_r = [None] * len(self._win_x)
-                self._signed = signed
-            self._win_x.append(x)
-            self._win_r.append(residuals)
-            self._win_f.append(score)
+            self._record(x, score, residuals, signed)
         window = self._current_window()
         if len(self._win_x) > window:
             self._win_x = self._win_x[-window:]
@@ -533,103 +550,94 @@ class _JanusOptimizer:
             row is not None and len(row) == len(latest) for row in self._win_r
         )
 
+    @property
+    def _last_JtJ(self):
+        """Materialize the local metric only for diagnostics and replays."""
+        if self._geometry is None:
+            return None
+        basis = self._geometry.axes
+        return (basis.T * self._geometry.values) @ basis
+
     def _assemble_gn(self):
-        self._last_JtJ = None
+        self._geometry = None
+        self._last_pseudo_mode = None
         fuse_start = self._resolve_fuse_start(self._current_window())
         if len(self._win_x) < max(fuse_start, self._popsize):
             return None
         X = np.array(self._win_x)
-        d = self._d
-        Z, _, sd = _standardize(X)
         has_components = self._has_components()
-        pseudo = None
-        if not has_components or self._gn_pseudo_mode not in ("linear", "lin"):
-            pseudo = pseudo_metric(X, self._win_f, mode=self._gn_pseudo_mode,
-                                   ridge=self._gn_ridge, pca_k=self._pca_k,
-                                   target=self._pseudo_target)
-        if not has_components and pseudo is None:
-            return None
-        use_pseudo = not has_components or (pseudo is not None and pseudo["mode"] != "linear")
         self._resolve_cmix_w(len(self._win_r[-1]) if has_components else 1)
-        normal = Z.T @ Z + self._gn_ridge * np.eye(d)
         try:
-            if use_pseudo:
-                self._last_JtJ = pseudo["JtJ"]
-                self._last_pseudo_mode = pseudo["mode"]
-                if "pca" in self._last_pseudo_mode:
-                    self._pca_hits += 1
-                ib = int(np.argmin(self._win_f))
-                y = _pseudo_target(self._win_f, target=self._pseudo_target)
-                g = np.linalg.solve(normal, Z.T @ y) / sd
-            else:
-                R = np.asarray(self._win_r)
-                S = R if self._signed else np.sqrt(np.maximum(R, 0.0))
-                J = (np.linalg.solve(normal, Z.T) @ (S - S.mean(0))).T / sd
-                self._last_JtJ = J.T @ J
-                self._last_pseudo_mode = "gn_residual"
-                if "pca" in str(self._gn_pseudo_mode).lower():
-                    self._pca_fail += 1
-                ib = int(np.argmin((R**2 if self._signed else R).mean(1)))
-                s_b = S[ib]
-                g = J.T @ s_b
-            H = self._last_JtJ + self._gn_lambda * np.eye(d)
-            delta = -np.linalg.solve(H, g)
-        except np.linalg.LinAlgError:
+            with np.errstate(over="raise", invalid="raise", divide="raise"):
+                elite, geometry = self._fit_local(X, has_components)
+                if self._cmix_pseudo_mode != self._gn_pseudo_mode and self._cmix_mode != "reshape":
+                    other = self._pseudo(X, self._cmix_pseudo_mode)
+                    if other is not None and other["mode"] != "linear":
+                        geometry = Geometry.from_metric(other["JtJ"])
+        except (np.linalg.LinAlgError, FloatingPointError):
             self._gn_fail += 1
             return None
-        if not np.all(np.isfinite(delta)):
-            self._gn_fail += 1
+        if elite is None or not np.isfinite(elite).all():
             return None
-        best_t, best_pred = 1.0, np.inf
-        for step in (0.25, 0.5, 1.0):
-            if use_pseudo:
-                pred = float(self._win_f[ib] + step * np.dot(g, delta) + 0.5 * step * step * np.dot(delta, self._last_JtJ @ delta))
-            else:
-                pred = float(np.sum((s_b + step * (J @ delta)) ** 2))
-            if pred < best_pred:
-                best_pred, best_t = pred, step
-        elite = X[ib] + best_t * delta
+        self._geometry = geometry
         return np.clip(elite, self._lo_np, self._hi_np)
 
-    def _candidate_metric(self):
-        if self._last_JtJ is None:
-            return None
-        if self._cmix_pseudo_mode != self._gn_pseudo_mode and self._win_x:
-            cmix_pseudo = pseudo_metric(np.asarray(self._win_x, dtype=float), np.asarray(self._win_f, dtype=float),
-                                        mode=self._cmix_pseudo_mode, ridge=self._gn_ridge,
-                                        pca_k=self._pca_k, target=self._pseudo_target)
-            if cmix_pseudo is not None and str(cmix_pseudo.get("mode", "linear")) != "linear":
-                self._last_JtJ = np.asarray(cmix_pseudo["JtJ"], dtype=float)
-                self._last_pseudo_mode = str(cmix_pseudo.get("mode"))
-                if "pca" in self._last_pseudo_mode:
-                    self._pca_hits += 1
-        d = self._d
-        try:
-            metric = np.linalg.inv(self._last_JtJ + self._cmix_lambda * np.eye(d))
-        except np.linalg.LinAlgError:
-            self._cmix_fail += 1
-            return None
-        if not np.all(np.isfinite(metric)):
-            self._cmix_fail += 1
-            return None
-        metric = 0.5 * (metric + metric.T)
-        try:
-            eigvals, eigvecs = np.linalg.eigh(metric)
-        except np.linalg.LinAlgError:
-            self._cmix_fail += 1
-            return None
-        if not np.all(np.isfinite(eigvals)):
-            self._cmix_fail += 1
-            return None
-        eigvals = np.maximum(eigvals, 1e-12)
-        C = self._es.covariance
-        trC = float(np.trace(C))
-        trM = float(np.sum(eigvals))
-        if trC <= 0.0 or trM <= 0.0 or not np.isfinite(trC):
-            self._cmix_fail += 1
-            return None
-        eigvals = eigvals * (trC / trM)
-        return eigvecs, eigvals
+    def _pseudo(self, X, mode):
+        return pseudo_metric(X, self._win_f, mode=mode, ridge=self._gn_ridge,
+                             pca_k=self._pca_k, target=self._pseudo_target)
+
+    def _fit_local(self, X, has_components):
+        z, _, sd = _standardize(X)
+        pseudo = None
+        if not has_components and self._gn_pseudo_mode == "auto" and all(
+            isinstance(dist, FloatDistribution) and dist.step is None
+            for dist in self._search_space.values()
+        ):
+            y = _pseudo_target(self._win_f, target=self._pseudo_target)
+            model = fit_scalar(X, y, self._gn_ridge)
+            if model is not None:
+                gradient, geometry = model
+                self._last_pseudo_mode = "local_quadratic"
+                return X[np.argmin(self._win_f)] + geometry.step(gradient, self._gn_lambda), geometry
+        if not has_components and self._gn_pseudo_mode in ("linear", "lin", "auto"):
+            # A scalar linear fit has rank one. Avoid constructing a dense
+            # outer product or fitting the same gradient twice.
+            y = _pseudo_target(self._win_f, target=self._pseudo_target)
+            gradient = regress(z, y, self._gn_ridge) / sd
+            norm = np.linalg.norm(gradient)
+            if not norm:
+                return None, None
+            geometry = Geometry((gradient / norm)[None, :], np.array([norm**2]), 1.0)
+            self._last_pseudo_mode = "linear"
+            ib = np.argmin(self._win_f)
+            return X[ib] + geometry.step(gradient, self._gn_lambda), geometry
+        if self._gn_pseudo_mode not in ("linear", "lin", "auto"):
+            pseudo = self._pseudo(X, self._gn_pseudo_mode)
+        if pseudo is not None and (not has_components or pseudo["mode"] != "linear"):
+            self._last_pseudo_mode = pseudo["mode"]
+            if "pca" in self._last_pseudo_mode:
+                self._pca_hits += 1
+            ib = int(np.argmin(self._win_f))
+            y = _pseudo_target(self._win_f, target=self._pseudo_target)
+            gradient = regress(z, y, self._gn_ridge) / sd
+            geometry = Geometry.from_metric(pseudo["JtJ"])
+        elif has_components:
+            values = np.asarray(self._win_r)
+            errors = values if self._signed else np.sqrt(np.maximum(values, 0.0))
+            if self._gn_lambda == self._cmix_lambda == "auto":
+                errors = safe_scale(errors)
+            fit = fit_residuals(z, sd, errors, self._gn_ridge)
+            if fit is None:
+                return None, None
+            jac, geometry = fit
+            self._last_pseudo_mode = "gn_residual"
+            ib = int(np.argmin(np.sum(errors**2, axis=1)))
+            gradient = jac.T @ errors[ib]
+        else:
+            return None, None
+        # Along the damped step the fitted quadratic decreases up to t=1.
+        # The host bounds the step using its own current search radius.
+        return X[ib] + geometry.step(gradient, self._gn_lambda), geometry
 
     def _archive_centers(self, count):
         if count <= 0 or not self._win_x or not self._has_components():
@@ -671,60 +679,49 @@ class _JanusOptimizer:
         return centers
 
     def _cmix_candidate_samples(self, count, elite_np=None):
-        if count <= 0 or self._last_JtJ is None:
+        if count <= 0 or self._geometry is None:
             return None
-        metric = self._candidate_metric()
-        if metric is None:
-            return None
-        eigvecs, eigvals = metric
+        center = self._es.mean
         if self._cmix_candidate_center == "archive":
             centers = self._archive_centers(count)
             if centers:
-                scale = float(max(self._es.sigma, _EPS))
-                samples = []
-                for center in centers:
-                    noise = self._rng.normal(size=self._d) * np.sqrt(eigvals) * scale
-                    samples.append(np.asarray(center, dtype=np.float64) + eigvecs @ noise)
-                samples = np.clip(np.asarray(samples, dtype=np.float64), self._lo_np[None, :], self._hi_np[None, :])
-                self._n_cmix += int(samples.shape[0])
-                return samples
-        if self._cmix_candidate_center == "best" and self._win_x:
-            center = np.array(self._win_x[int(np.argmin(self._win_f))], float)
+                center = np.asarray(centers)
+        elif self._cmix_candidate_center == "best" and self._win_x:
+            center = self._win_x[int(np.argmin(self._win_f))]
         elif self._cmix_candidate_center == "elite" and elite_np is not None:
-            center = np.asarray(elite_np, float)
-        else:
-            center = self._es.mean
-        scale = float(self._es.sigma)
-        noise = self._rng.standard_normal((count, self._d)) * np.sqrt(eigvals)[None, :]
-        samples = center[None, :] + scale * (noise @ eigvecs.T)
-        samples = np.clip(samples, self._lo_np[None, :], self._hi_np[None, :])
-        self._n_cmix += int(samples.shape[0])
-        return samples
+            center = elite_np
+        trace = float(np.trace(self._es.covariance))
+        if not np.isfinite(trace) or trace <= 0:
+            return None
+        try:
+            with np.errstate(over="raise", invalid="raise", divide="raise"):
+                noise = self._rng.standard_normal((count, self._d))
+                guided = self._geometry.transform(noise, self._cmix_lambda, trace)
+                samples = center + self._es.sigma * guided
+        except (np.linalg.LinAlgError, FloatingPointError):
+            self._cmix_fail += 1
+            return None
+        if not np.isfinite(samples).all():
+            self._cmix_fail += 1
+            return None
+        self._n_cmix += count
+        return np.clip(samples, self._lo_np, self._hi_np)
 
     def _cmix_shape_C(self):
         w = self._cmix_w_eff
-        if self._last_JtJ is None or w is None or w <= 0.0:
+        if self._geometry is None or w is None or w <= 0.0:
             return
-        d = self._d
+        C = self._es.covariance
         try:
-            T = np.linalg.inv(self._last_JtJ + self._cmix_lambda * np.eye(d))
-        except np.linalg.LinAlgError:
+            with np.errstate(over="raise", invalid="raise", divide="raise"):
+                T = self._geometry.covariance(self._cmix_lambda, np.trace(C))
+        except (np.linalg.LinAlgError, FloatingPointError):
             self._cmix_fail += 1
             return
-        if not np.all(np.isfinite(T)):
+        if not np.isfinite(T).all():
             self._cmix_fail += 1
             return
-        T = 0.5 * (T + T.T)
-        es = self._es
-        C = es.covariance
-        trC = float(np.trace(C)); trT = float(np.trace(T))
-        if trT <= 1e-30 or not np.isfinite(trC):
-            self._cmix_fail += 1
-            return
-        Tn = T * (trC / trT)
-        C_new = (1.0 - w) * C + w * Tn
-        C_new = 0.5 * (C_new + C_new.T)
-        es.covariance = C_new
+        self._es.covariance = (1.0 - w) * C + w * (T + T.T) * 0.5
         self._n_cmix += 1
 
     def _bounded_elite(self, fused_np):
@@ -760,7 +757,10 @@ class _JanusOptimizer:
 
     def _generate(self):
         elite = None
-        if self._generation % self._fuse_every == 0:
+        interval = self._fuse_every
+        if interval == "auto":
+            interval = 1 if self._has_components() and len(self._win_x) > self._d else 4
+        if self._generation % interval == 0:
             elite = self._assemble_gn()
             if self._cmix_mode == "reshape":
                 self._cmix_shape_C()
@@ -790,6 +790,8 @@ class _JanusOptimizer:
         dist = self._search_space[name]
         if isinstance(dist, (IntDistribution, FloatDistribution)):
             t = self._param_transforms[name]
+            if dist.log:
+                val = math.log(max(val, dist.low))
             return min(max((val - t['bias']) * t['scale'], t['low']), t['high'])
         return float(val)
 
@@ -797,7 +799,10 @@ class _JanusOptimizer:
         dist = self._search_space[name]
         if isinstance(dist, (FloatDistribution, IntDistribution)):
             t = self._param_transforms[name]
-            v = min(max(val / t['scale'] + t['bias'], dist.low), dist.high)
+            v = val / t['scale'] + t['bias']
+            if dist.log:
+                v = math.exp(min(v, math.log(dist.high)))
+            v = min(max(v, dist.low), dist.high)
             if isinstance(dist, IntDistribution):
                 if dist.step:
                     v = np.round((v - dist.low) / dist.step) * dist.step + dist.low
@@ -806,5 +811,5 @@ class _JanusOptimizer:
                 if dist.step:
                     v = np.round((v - dist.low) / dist.step) * dist.step + dist.low
                     return float(min(max(v, dist.low), dist.high))
-                return round(float(v), 10)
+                return float(v)
         return val

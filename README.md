@@ -16,6 +16,20 @@
 
 ## Quick start
 
+Install `python -m pip install ".[so]"` from the project root to minimize a function with a fixed evaluation budget.
+
+```python
+from janus_optuna import minimize
+
+result = minimize(lambda x: [x[0] + x[1] - 3, x[0] - x[1] - 1],
+                  bounds=[(-5, 5), (-5, 5)], max_evals=100, seed=0)
+print(result.x, result.fun, result.nfev)
+```
+
+Return a scalar to minimize it directly, or a vector of signed errors to minimize its sum of squares. This example converges near `[2, 1]`. JANUS chooses the local model, damping and update interval automatically. [Residuals guide](docs/residuals.md) · [0.3 benchmarks](benchmarks/README.md)
+
+The animations show the [earlier implementation](https://github.com/hongyuanyu/JANUS/tree/1bd04f8c233b4291ab9a955abcdda2d1552b54e2). Search trajectories and evaluation counts can differ with the current defaults.
+
 From the repository root or unpacked source release, choose a sampler and run an example.
 
 | Goal | Install | Sampler | Example |
@@ -23,7 +37,7 @@ From the repository root or unpacked source release, choose a sampler and run an
 | Multiple objectives | `python -m pip install .` | `JanusMooCmixSampler` | [Beam design](examples/beam_design.py) · [ZDT1](examples/multi_objective.py) |
 | Single objective | `python -m pip install ".[so]"` | `JanusSampler` | [Cooling curve](examples/cooling.py) · [Shifted sphere](examples/single_objective.py) |
 
-Run `python examples/beam_design.py` with Optuna and NumPy, or `python examples/cooling.py` with the PyTorch and EvoTorch extra. [Explore both examples](docs/ai-for-science.md)
+Run `python examples/beam_design.py` with Optuna and NumPy, or `python examples/cooling.py` with the NumPy-based cmaes backend. [Explore both examples](docs/ai-for-science.md)
 
 <details>
 <summary>Use your own Optuna objective</summary>
@@ -39,17 +53,17 @@ def objective(trial):
     slope = trial.suggest_float("slope", -5.0, 5.0)
     offset = trial.suggest_float("offset", -2.0, 2.0)
     prediction = slope * np.array([0.0, 1.0, 2.0]) + offset
-    errors = (prediction - np.array([1.0, 2.9, 5.1])) ** 2
-    trial.set_user_attr("component_losses", errors.tolist())
-    return float(errors.mean())
+    errors = prediction - np.array([1.0, 2.9, 5.1])
+    trial.set_user_attr("signed_residuals", errors.tolist())
+    return float((errors**2).mean())
 
 study = optuna.create_study(direction="minimize", sampler=JanusSampler(seed=0))
 study.optimize(objective, n_trials=200)
 print(study.best_params, study.best_value)
 ```
 
-- **Component losses.** Supply finite, nonnegative values in a consistent order. For a scalar score alone, omit `component_losses` and JANUS fits a local model to recent scores.
-- **Search space.** Share at least two varying numerical parameters across trials. The single-objective sampler draws other parameters independently. A shared categorical parameter leaves multi-objective candidate generation to NSGA-II.
+- **Errors.** Prefer `signed_residuals` when signs are available. Use `component_losses` for nonnegative terms. Keep vector length and order fixed. With only a scalar score, return it directly.
+- **Search space.** Share at least one varying numerical parameter for single-objective optimization or two for multi-objective infill. The single-objective sampler draws other parameters independently. A shared categorical parameter leaves multi-objective candidate generation to NSGA-II.
 
 For multiple objectives, return a tuple and specify one direction per value. This example minimizes error and maximizes a second score.
 
@@ -75,7 +89,7 @@ print(len(study.best_trials))
 <details>
 <summary>Install a wheel or load a sampler from OptunaHub</summary>
 
-Install the downloaded wheel with `python -m pip install janus_optuna-0.2.0-py3-none-any.whl`. Use the wheel or repository for the v0.2.0 fixes to mixed-direction Pareto filtering and scalar-only CMA-ES infill. The [single-objective](https://hub.optuna.org/samplers/janus/) and [multi-objective](https://hub.optuna.org/samplers/janus_moo/) OptunaHub packages are released independently.
+Install the local single-objective wheel with `python -m pip install "janus_optuna-0.3.0-py3-none-any.whl[so]"`. The [single-objective](https://hub.optuna.org/samplers/janus/) and [multi-objective](https://hub.optuna.org/samplers/janus_moo/) OptunaHub packages are released independently.
 
 ```bash
 python -m pip install optunahub optuna numpy
@@ -133,7 +147,7 @@ The replay pauses at each new fit and its first evaluation. Between fits, JANUS 
 
 Each residual tile averages 10 components over one generation. Each Jacobian tile shows the signed mean of a 10 × 10 block. The solver uses the full matrix. Install the examples with `python -m pip install ".[examples]"` and run `python -m examples.how_janus_works` to regenerate the [replay](examples/how_janus_works.py). [Static diagram](assets/method.png)
 
-1. **Estimate local sensitivity.** Fit a Jacobian $J$ over recent parameter vectors and their residuals. JANUS uses the square roots of consistent, nonnegative component losses. With only objective values, the default fallback is a linear fit for CMA-ES or a diagonal quadratic fit to direction-adjusted, scalarized values for NSGA-II.
+1. **Estimate local sensitivity.** Fit a Jacobian $J$ over recent parameter vectors and their residuals. JANUS uses the square roots of consistent, nonnegative component losses. For scalar scores, JANUS uses a local quadratic on continuous variables, with a linear fallback. With NSGA-II it uses a diagonal quadratic on direction-adjusted, scalarized values.
 2. **Refine a candidate.** The CMA-ES sampler forms a damped Gauss–Newton step $\Delta = -(J^\top J + \lambda I)^{-1} J^\top s$, where $s$ is the residual vector. It bounds the step before inserting the candidate into the population.
 3. **Explore low-curvature directions.** The inverse of the damped curvature matrix gives more search variance to directions where the residuals change slowly. JANUS uses this metric to sample candidates for a fraction of the population. The host decides which candidates survive.
 
@@ -141,10 +155,10 @@ Each residual tile averages 10 components over one generation. Each Jacobian til
 | --- | --- | --- |
 | `gn_window` | `"auto"` | Number of recent trials used to fit the single-objective Jacobian |
 | `gn_ridge` | `1.0` | Ridge regularization for the fit |
-| `gn_lambda` / `cmix_lambda` | `1.0` | Damping for the step or the exploration metric |
+| `gn_lambda` / `cmix_lambda` | `"auto"` | Scale damping with the curvature and residual fit error |
 | `kappa` | `1.0` | Bound on the whitened Gauss–Newton step |
 | `cmix_candidate_frac` | `0.4` | Fraction of CMA-ES offspring allocated to metric-guided exploration when active |
-| `fuse_every` | `4` | Generations between updates to the single-objective Jacobian |
+| `fuse_every` | `"auto"` | Refit every generation with enough consistent residual data, every four otherwise |
 | `cmix_prob` | `0.02` | Probability of replacing an NSGA-II child with a JANUS candidate after warm-up |
 
 </details>
@@ -222,4 +236,4 @@ The [paper](https://arxiv.org/html/2608.22862v1#S5) evaluates JANUS (Jacobian-Al
 
 ## License
 
-This repository is distributed under the Apache License 2.0. JANUS builds on Optuna and EvoTorch. [License](LICENSE) · [Notice](NOTICE) · [Optuna](https://github.com/optuna/optuna) · [EvoTorch](https://evotorch.ai)
+This repository is distributed under the Apache License 2.0. JANUS builds on Optuna and [cmaes](https://github.com/CyberAgentAILab/cmaes). Earlier versions used EvoTorch. [License](LICENSE) · [Notice](NOTICE) · [Optuna](https://github.com/optuna/optuna) · [EvoTorch](https://evotorch.ai)

@@ -260,6 +260,8 @@ class JanusSampler(BaseSampler):
     sets the initial step size in normalized CMA-ES coordinates.
     The default "auto" damping uses the scale and fit error of the local
     residual model. Set gn_lambda and cmix_lambda to numbers for fixed damping.
+    By default, only a consistent residual model gets extra metric samples.
+    Scalar objectives use a single bounded local proposal per refit.
     """
 
     def __init__(self, x0=None, sigma0=None, seed=None, cma_opts=None,
@@ -271,7 +273,7 @@ class JanusSampler(BaseSampler):
                  cmix_w_base=0.5, cmix_w_min=0.01, cmix_w_max=0.20,
                  pseudo_mode="auto", gn_pseudo_mode=None, cmix_pseudo_mode=None,
                  pseudo_target="raw",
-                 pca_k="auto", cmix_mode="portfolio", cmix_candidate_frac=0.4,
+                 pca_k="auto", cmix_mode="portfolio", cmix_candidate_frac="auto",
                  cmix_candidate_center="mean", cmix_candidate_cov="metric",
                  verbose=False):
         if _backend_error is not None:
@@ -286,6 +288,13 @@ class JanusSampler(BaseSampler):
             raise ValueError("Use positive n_jobs and a positive integer or 'auto' for fuse_every.")
         if sigma0 is not None and (not np.isfinite(sigma0) or sigma0 <= 0):
             raise ValueError("sigma0 must be positive and finite.")
+        if cmix_candidate_frac != "auto":
+            try:
+                cmix_candidate_frac = float(cmix_candidate_frac)
+            except (TypeError, ValueError, OverflowError):
+                raise ValueError("Use 'auto' or a fraction in [0, 1] for cmix_candidate_frac.") from None
+            if not 0 <= cmix_candidate_frac <= 1:
+                raise ValueError("cmix_candidate_frac must be in [0, 1].")
         self._verbose = bool(verbose)
         self._x0 = x0
         self._sigma0 = sigma0
@@ -382,7 +391,7 @@ class _JanusOptimizer:
                  cmix_w_base=0.5, cmix_w_min=0.01, cmix_w_max=0.20,
                  pseudo_mode="linear", gn_pseudo_mode=None, cmix_pseudo_mode=None,
                  pseudo_target="raw",
-                 pca_k="auto", cmix_mode="candidates", cmix_candidate_frac=0.05,
+                 pca_k="auto", cmix_mode="candidates", cmix_candidate_frac="auto",
                  cmix_candidate_center="mean", cmix_candidate_cov="metric",
                  verbose=False):
         self._verbose = bool(verbose)
@@ -407,7 +416,7 @@ class _JanusOptimizer:
         self._pseudo_target = pseudo_target
         self._pca_k = pca_k
         self._cmix_mode = str(cmix_mode or "candidates").lower()
-        self._cmix_candidate_frac = float(cmix_candidate_frac)
+        self._cmix_candidate_frac = cmix_candidate_frac
         self._cmix_candidate_center = str(cmix_candidate_center or "mean").lower()
         self._cmix_candidate_cov = str(cmix_candidate_cov or "metric").lower()
         self._rng = np.random.default_rng(int(seed) % (2 ** 32 - 1))
@@ -586,19 +595,21 @@ class _JanusOptimizer:
         return pseudo_metric(X, self._win_f, mode=mode, ridge=self._gn_ridge,
                              pca_k=self._pca_k, target=self._pseudo_target)
 
+    def _can_fit_quadratic(self):
+        return (self._gn_pseudo_mode == "auto" and len(self._win_x) >= self._d + 2
+                and all(isinstance(dist, FloatDistribution) and dist.step is None
+                        for dist in self._search_space.values()))
+
     def _fit_local(self, X, has_components):
-        z, _, sd = _standardize(X)
         pseudo = None
-        if not has_components and self._gn_pseudo_mode == "auto" and all(
-            isinstance(dist, FloatDistribution) and dist.step is None
-            for dist in self._search_space.values()
-        ):
+        if not has_components and self._can_fit_quadratic():
             y = _pseudo_target(self._win_f, target=self._pseudo_target)
             model = fit_scalar(X, y, self._gn_ridge)
             if model is not None:
                 gradient, geometry = model
                 self._last_pseudo_mode = "local_quadratic"
                 return X[np.argmin(self._win_f)] + geometry.step(gradient, self._gn_lambda), geometry
+        z, _, sd = _standardize(X)
         if not has_components and self._gn_pseudo_mode in ("linear", "lin", "auto"):
             # A scalar linear fit has rank one. Avoid constructing a dense
             # outer product or fitting the same gradient twice.
@@ -759,14 +770,20 @@ class _JanusOptimizer:
         elite = None
         interval = self._fuse_every
         if interval == "auto":
-            interval = 1 if self._has_components() and len(self._win_x) > self._d else 4
+            ready = len(self._win_x) > self._d if self._has_components() else self._can_fit_quadratic()
+            interval = 1 if ready else 4
         if self._generation % interval == 0:
             elite = self._assemble_gn()
             if self._cmix_mode == "reshape":
                 self._cmix_shape_C()
-        xs = np.array([self._es.ask() for _ in range(self._popsize)])
+        xs = self._es.ask_population()
         if self._cmix_mode in ("candidates", "candidate", "portfolio", "hybrid"):
-            count = round(self._popsize * self._cmix_candidate_frac)
+            fraction = self._cmix_candidate_frac
+            if fraction == "auto":
+                # A scalar fit can suggest a step long before it estimates
+                # curvature well enough to steer a whole population.
+                fraction = 0.4 if self._last_pseudo_mode == "gn_residual" and self._has_components() else 0.0
+            count = round(self._popsize * fraction)
             count = max(0, min(self._popsize - 1, count))
             candidates = self._cmix_candidate_samples(count, elite_np=elite)
             if candidates is not None and len(candidates):

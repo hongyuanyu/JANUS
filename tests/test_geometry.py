@@ -54,6 +54,15 @@ def test_uninformative_data_and_zero_ridge():
         singular.transform(np.eye(3), 0, 1.)
 
 
+def test_scalar_rank_check_handles_collinear_and_anisotropic_samples():
+    x = np.random.default_rng(2).normal(size=(50, 3))
+    x[:, 2] = x[:, 1]
+    assert fit_scalar(x, (x**2).sum(axis=1), 1.) is None
+    # A resolvable column can be too small for the Gram matrix rank test.
+    x[:, 2] = 1e-9 * np.linspace(-1., 1., len(x))
+    assert fit_scalar(x, (x**2).sum(axis=1), 1.) is not None
+
+
 def test_local_quadratic_uses_only_positive_curvature_and_is_offset_invariant():
     x = np.random.default_rng(111).normal(size=(40, 5))
     y = np.sum((x - .25)**2, axis=1)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import isfinite
 from operator import index
 
 import numpy as np
@@ -47,16 +48,19 @@ def minimize(objective, bounds, *, max_evals, seed=None):
         points = np.clip(limits[:, 0] + batch * width, limits[:, 0], limits[:, 1])
         for i, point in enumerate(points):
             value = np.asarray(objective(point.copy()), dtype=float)
-            if value.ndim > 1 or not value.size or not np.isfinite(value).all():
+            if value.ndim > 1 or not value.size:
                 raise ValueError("Expected a finite scalar or a nonempty, finite residual vector.")
             if shape is not None and value.shape != shape:
                 raise ValueError("The objective output shape changed during optimization.")
             shape = value.shape
-            errors = value.copy() if value.ndim else None
-            with np.errstate(over="ignore", invalid="ignore"):
-                loss = float(errors @ errors) if errors is not None else float(value)
-            if not np.isfinite(loss):
-                raise ValueError("The sum of squared residuals must be finite.")
+            if value.ndim:
+                errors = value.copy()
+                with np.errstate(over="ignore", invalid="ignore"):
+                    loss = float(errors @ errors)
+            else:
+                errors, loss = None, float(value)
+            if not isfinite(loss):
+                raise ValueError("The objective or sum of squared residuals must be finite.")
             if loss < best:
                 best_x, best = point.copy(), loss
             opt._unbatched[start + i] = (batch[i], loss)

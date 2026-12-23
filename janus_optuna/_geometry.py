@@ -113,8 +113,16 @@ def fit_scalar(points, scores, ridge):
     z = delta / radius
     gram = z @ z.T
     trend = np.column_stack((z, 0.5 * np.diag(gram)))
-    if np.linalg.matrix_rank(trend) < d + 1:
-        return None
+    # Certify full column rank cheaply when the trend is well conditioned.
+    # The shift leaves room for roundoff in the Gram matrix. Near a rank
+    # deficiency, decide on the original matrix with the usual SVD tolerance.
+    normal = trend.T @ trend
+    normal.flat[::d + 2] -= n * np.finfo(normal.dtype).eps * np.trace(normal)
+    try:
+        np.linalg.cholesky(normal)
+    except np.linalg.LinAlgError:
+        if np.linalg.matrix_rank(trend) < d + 1:
+            return None
     system = np.zeros((n + d + 1, n + d + 1))
     system[:n, :n] = 0.5 * gram**2 + (ridge / n) * np.eye(n)
     system[:n, n:] = trend

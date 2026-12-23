@@ -25,7 +25,7 @@ result = minimize(lambda x: [x[0] + x[1] - 3, x[0] - x[1] - 1],
 print(result.x, result.fun, result.nfev)
 ```
 
-返回一个数时，JANUS 直接最小化这个数。返回一维误差向量时，JANUS 保留误差方向并最小化平方和。上例的解为 `[2, 1]`。默认自动选择局部模型、阻尼和更新频率。[使用说明](docs/residuals.zh-CN.md) · [0.3 版实验与复现](benchmarks/README.zh-CN.md)
+返回一个数时，JANUS 直接最小化这个数。返回一维误差向量时，JANUS 保留误差方向并最小化平方和。上例的解为 `[2, 1]`。默认自动选择局部模型、阻尼和更新频率。[使用说明](docs/residuals.zh-CN.md) · [0.3.1 版实验与复现](benchmarks/validation.zh-CN.md)
 
 首页动图记录的是[早期版本](https://github.com/hongyuanyu/JANUS/tree/1bd04f8c233b4291ab9a955abcdda2d1552b54e2)的搜索过程。当前版本的轨迹和达标次数会有所不同。
 
@@ -88,7 +88,7 @@ print(len(study.best_trials))
 <details>
 <summary>安装 Wheel 或通过 OptunaHub 加载采样器</summary>
 
-在包含安装包的目录运行 `python -m pip install "janus_optuna-0.3.0-py3-none-any.whl[so]"`。OptunaHub 的[单目标采样器](https://hub.optuna.org/samplers/janus/)和[多目标采样器](https://hub.optuna.org/samplers/janus_moo/)独立发布。
+在包含安装包的目录运行 `python -m pip install "janus_optuna-0.3.1-py3-none-any.whl[so]"`。OptunaHub 的[单目标采样器](https://hub.optuna.org/samplers/janus/)和[多目标采样器](https://hub.optuna.org/samplers/janus_moo/)独立发布。
 
 ```bash
 python -m pip install optunahub optuna numpy

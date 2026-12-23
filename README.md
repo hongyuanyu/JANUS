@@ -26,7 +26,7 @@ result = minimize(lambda x: [x[0] + x[1] - 3, x[0] - x[1] - 1],
 print(result.x, result.fun, result.nfev)
 ```
 
-Return a scalar to minimize it directly, or a vector of signed errors to minimize its sum of squares. This example converges near `[2, 1]`. JANUS chooses the local model, damping and update interval automatically. [Residuals guide](docs/residuals.md) · [0.3 benchmarks](benchmarks/README.md)
+Return a scalar to minimize it directly, or a vector of signed errors to minimize its sum of squares. This example converges near `[2, 1]`. JANUS chooses the local model, damping and update interval automatically. [Residuals guide](docs/residuals.md) · [0.3.1 benchmarks](benchmarks/validation.md)
 
 The animations show the [earlier implementation](https://github.com/hongyuanyu/JANUS/tree/1bd04f8c233b4291ab9a955abcdda2d1552b54e2). Search trajectories and evaluation counts can differ with the current defaults.
 
@@ -89,7 +89,7 @@ print(len(study.best_trials))
 <details>
 <summary>Install a wheel or load a sampler from OptunaHub</summary>
 
-Install the local single-objective wheel with `python -m pip install "janus_optuna-0.3.0-py3-none-any.whl[so]"`. The [single-objective](https://hub.optuna.org/samplers/janus/) and [multi-objective](https://hub.optuna.org/samplers/janus_moo/) OptunaHub packages are released independently.
+Install the local single-objective wheel with `python -m pip install "janus_optuna-0.3.1-py3-none-any.whl[so]"`. The [single-objective](https://hub.optuna.org/samplers/janus/) and [multi-objective](https://hub.optuna.org/samplers/janus_moo/) OptunaHub packages are released independently.
 
 ```bash
 python -m pip install optunahub optuna numpy
@@ -157,8 +157,8 @@ Each residual tile averages 10 components over one generation. Each Jacobian til
 | `gn_ridge` | `1.0` | Ridge regularization for the fit |
 | `gn_lambda` / `cmix_lambda` | `"auto"` | Scale damping with the curvature and residual fit error |
 | `kappa` | `1.0` | Bound on the whitened Gauss–Newton step |
-| `cmix_candidate_frac` | `0.4` | Fraction of CMA-ES offspring allocated to metric-guided exploration when active |
-| `fuse_every` | `"auto"` | Refit every generation with enough consistent residual data, every four otherwise |
+| `cmix_candidate_frac` | `"auto"` | Reserve 40% for metric samples with consistent residuals, none for scalar scores |
+| `fuse_every` | `"auto"` | Refit each generation with enough residual or continuous scalar data, every four otherwise |
 | `cmix_prob` | `0.02` | Probability of replacing an NSGA-II child with a JANUS candidate after warm-up |
 
 </details>

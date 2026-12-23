@@ -67,10 +67,49 @@ def test_changing_output_and_invalid_budget():
 
 
 @pytest.mark.parametrize("key,value", [("gn_lambda", -1), ("cmix_lambda", np.nan),
-                                      ("gn_ridge", -1), ("fuse_every", 0)])
+                                      ("gn_ridge", -1), ("fuse_every", 0),
+                                      ("cmix_candidate_frac", np.nan),
+                                      ("cmix_candidate_frac", 1.01),
+                                      ("cmix_candidate_frac", -0.1),
+                                      ("cmix_candidate_frac", "invalid")])
 def test_reject_bad_settings(key, value):
     with pytest.raises(ValueError):
         JanusSampler(**{key: value})
+
+
+@pytest.mark.parametrize("variance", [0., 1.e-20])
+def test_collapsed_axis_does_not_overflow(variance):
+    es = JanusCMA(mean=np.full(2, .5), sigma=.1, seed=9)
+    es.covariance = np.diag([variance, 1.])
+    batch = [(np.array([.6 + i * .001, .5]), i) for i in range(es.population_size)]
+    original = np.array([x.copy() for x, _ in batch])
+    with np.errstate(over="raise", divide="raise", invalid="raise"):
+        es.tell(batch)
+        assert 0 < es.sigma < 10
+        assert np.isfinite(es.ask()).all()
+    np.testing.assert_array_equal(original, [x for x, _ in batch])
+    assert .6 <= es.mean[0] < .61
+
+
+@pytest.mark.parametrize("d", [1, 5, 20, 41])
+def test_batch_matches_individual_draws(d):
+    es = JanusCMA(mean=np.zeros(d), sigma=.7, seed=31,
+                  bounds=np.tile([-.5, 1.], (d, 1)), n_max_resampling=0)
+    for _ in range(4):
+        reference = pickle.loads(pickle.dumps(es))
+        expected = np.array([reference.ask() for _ in range(es.population_size)])
+        batch = es.ask_population()
+        np.testing.assert_array_equal(batch, expected)
+        es.tell([(x, float(x @ x)) for x in batch])
+
+
+def test_rejected_outlier_does_not_inflate_variance():
+    es = JanusCMA(mean=np.full(2, .5), sigma=.1, seed=31)
+    es.covariance = np.diag([1.e-12, 1.])
+    batch = [(np.array([.5, .51]), i) for i in range(es.population_size)]
+    batch[-1][0][0] = .9
+    es.tell(batch)
+    assert es.covariance[0, 0] < 1.e-10
 
 
 def test_backend_draws_and_bounds_agree():
@@ -125,3 +164,33 @@ def test_scalar_fallback_when_residuals_are_unavailable():
     study.optimize(lambda t: (t.suggest_float("x", -1., 1.) - .25)**2, n_trials=50)
     assert study.sampler.optimizer_dict[0]._last_pseudo_mode == "local_quadratic"
     assert study.best_value < 1.e-8
+    assert study.sampler.optimizer_dict[0]._n_cmix == 0
+
+
+@pytest.mark.parametrize("fraction", ["auto", 0, .4])
+def test_scalar_budget_and_numeric_override(fraction):
+    opt = JanusSampler(seed=13, cmix_candidate_frac=fraction)._new_optimizer(
+        {"x": optuna.distributions.FloatDistribution(0., 1.)}, [],
+        optuna.study.StudyDirection.MINIMIZE)
+    for x in np.linspace(.1, .9, 40):
+        opt._record(np.array([x]), (x - .4)**2, None, False)
+    for gen in (10, 11):
+        opt._generation = gen
+        opt._generate()
+    assert opt._n_injected == 2
+    assert (opt._n_cmix > 0) == (fraction == .4)
+
+
+def test_incomplete_window_stops_metric_sampling():
+    opt = JanusSampler(seed=5, fuse_every=4)._new_optimizer(
+        {"x": optuna.distributions.FloatDistribution(0., 1.)}, [],
+        optuna.study.StudyDirection.MINIMIZE)
+    for x in np.linspace(.1, .9, 40):
+        opt._record(np.array([x]), (x - .4)**2, np.array([x - .4]), True)
+    opt._generate()
+    count = opt._n_cmix
+    assert count > 0
+    opt._record(np.array([.5]), .01, None, False)
+    opt._generation = 1
+    opt._generate()
+    assert opt._n_cmix == count

@@ -45,9 +45,10 @@ def test_seeded_optimization(mode):
         study = optuna.create_study(sampler=sampler, direction="maximize")
         study.optimize(objective, n_trials=48)
         optimizer = sampler.optimizer_dict[0]
-        assert optimizer._n_injected > 0 and optimizer._n_cmix > 0
+        assert optimizer._n_injected > 0
         expected = "gn_residual" if mode in ("components", "legacy", "signed") else "linear"
         assert optimizer._last_pseudo_mode == expected
+        assert (optimizer._n_cmix > 0) == (expected == "gn_residual")
         return [trial.params for trial in study.trials]
 
     numpy_state = np.random.get_state()

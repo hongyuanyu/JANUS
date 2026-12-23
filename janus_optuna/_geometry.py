@@ -24,24 +24,48 @@ def safe_scale(errors):
     return errors
 
 
-def residual_step(points, errors):
-    """Solve for a step in the span of observed changes, without forming J."""
+def _observed_svd(matrix, source):
+    """Use the pre-projection scale so roundoff cannot become a new direction."""
+    u, s, vt = np.linalg.svd(matrix, full_matrices=False)
+    tol = max(source.shape) * np.finfo(s.dtype).eps * np.linalg.norm(source)
+    rank = np.count_nonzero(s > tol)
+    return u[:, :rank], s[:rank], vt[:rank]
+
+
+def fit_projected(points, errors):
+    """Return one residual least-squares step and its identifiable geometry.
+
+    For centered observations D = U diag(s) V.T and Y, the same coefficients
+    z predict changes V diag(s) z in parameters and Y.T U z in residuals.
+    Use the minimum-norm z even when neither map is square.
+    """
     errors = safe_scale(errors)
     loss = np.einsum("ij,ij->i", errors, errors)
-    if loss.min() == 0 or np.all(errors == errors[0]):
-        return None
-
-    # Inverse loss weights place the reference near good observations without
-    # committing to a single (possibly noisy) measurement.
-    weights = loss.min() / loss
+    best = loss.argmin()
+    if loss[best] == 0 or np.all(errors == errors[0]):
+        return None, None
+    weights = loss[best] / loss
     weights /= weights.sum()
     x, r = weights @ points, weights @ errors
-    # For affine residuals, dR = dX @ J.T. Solve dR.T @ w = -r, then
-    # dx = w @ dX. Require two observed changes per independent direction.
-    w, _, rank, _ = np.linalg.lstsq((errors - r).T, -r, rcond=None)
-    if rank == 0 or 2 * rank > len(points) - 1:
-        return None
-    return x + w @ (points - x)
+    # Subtract a reference first so constant coordinates cancel exactly.
+    delta, change = points - points[best], errors - errors[best]
+    delta -= weights @ delta
+    change -= weights @ change
+    u, s, vt = _observed_svd(delta, delta)
+    if not s.size:
+        return None, None
+    response = u.T @ change
+    left, gain, right = _observed_svd(response, change)
+    if not gain.size:
+        return None, None
+    z = -left @ ((right @ r) / gain)
+    point = x + (s * z) @ vt
+    if len(s) < points.shape[1]:
+        return point, None
+    # Only a window spanning parameter space can steer the full population.
+    jac = (response.T / s) @ vt
+    uncertainty = np.sum((change - u @ response)**2) / np.sum(change**2)
+    return point, Geometry.from_jacobian(jac, uncertainty)
 
 
 def regress(z, y, ridge):

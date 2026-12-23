@@ -1,5 +1,6 @@
 """Bounded versions of the seven scalable MINPACK systems (file15, 8-14)."""
 
+import argparse
 import os
 
 for key in ("OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "OMP_NUM_THREADS"):
@@ -81,7 +82,7 @@ def case(args):
     )
     x0 = -2.0 + 4.0 * ref.ask()
     rows = []
-    assert janus_optuna.__version__ in ("0.3.0", "0.3.1", "0.3.2", "0.3.3", "0.3.4")
+    assert janus_optuna.__version__ in ("0.3.0", "0.3.1", "0.3.2", "0.3.3", "0.3.4", "0.3.5")
     for name in ("cma", "scalar", "residual", "trf"):
         vals = []
 
@@ -127,7 +128,15 @@ def case(args):
 
 
 if __name__ == "__main__":
-    cases = [(d, fid, rep) for rep in range(1, 11) for d in (8, 16, 32) for fid in range(8, 15)]
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--start", type=int, default=1)
+    start = parser.parse_args().start
+    cases = [
+        (d, fid, rep)
+        for rep in range(start, start + 10)
+        for d in (8, 16, 32)
+        for fid in range(8, 15)
+    ]
     t = time.perf_counter()
     with ProcessPoolExecutor(4) as pool, open("minpack.csv", "w", newline="") as f:
         for k, data in enumerate(pool.map(case, cases)):

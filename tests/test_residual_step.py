@@ -5,7 +5,7 @@ import optuna
 import pytest
 
 from janus_optuna import JanusSampler, minimize
-from janus_optuna._geometry import residual_step
+from janus_optuna._geometry import fit_projected
 from janus_optuna.janus import _backend_error
 
 needs_cma = pytest.mark.skipif(_backend_error is not None, reason="Requires the so extra")
@@ -21,7 +21,8 @@ def test_low_rank_affine_step_with_unattainable_offset(scale):
     errors = (x @ jac - target) @ mix.T
     # This channel affects the loss but cannot change with x.
     errors = np.column_stack((errors, np.full(len(x), 3.0)))
-    step = residual_step(x, scale * errors)
+    step, geometry = fit_projected(x, scale * errors)
+    assert geometry is None
     assert step is not None
     np.testing.assert_allclose(step @ jac, target, atol=1e-11)
 
@@ -29,10 +30,55 @@ def test_low_rank_affine_step_with_unattainable_offset(scale):
 def test_skip_unsupported_or_unreliable_directions():
     rng = np.random.default_rng(9)
     x = rng.normal(size=(20, 32))
-    assert residual_step(x, np.full((20, 5), 0.1)) is None
-    assert residual_step(x, rng.normal(size=(20, 12))) is None
-    # No new point when the best residual is already zero.
-    assert residual_step(x, x[:, :2] - x[2, :2]) is None
+    assert fit_projected(x, np.full((20, 5), 0.1)) == (None, None)
+    assert fit_projected(np.ones_like(x), rng.normal(size=(20, 12))) == (None, None)
+    assert fit_projected(x, x[:, :2] - x[2, :2]) == (None, None)
+
+    # All settings see exactly the same two readings. D.T @ Y vanishes,
+    # even though both D and Y vary. Roundoff must not create an inverse.
+    sites = np.arange(6, dtype=float).reshape(-1, 1).repeat(2, axis=0)
+    readings = np.tile([[1.0], [2.0]], (6, 1))
+    assert fit_projected(sites, readings) == (None, None)
+
+
+@pytest.mark.parametrize("n,d,m", [(8, 14, 3), (12, 12, 15), (30, 6, 3), (30, 6, 11)])
+def test_projection_matches_constrained_sample_space_reference(n, d, m):
+    rng = np.random.default_rng(123)
+    x = rng.normal(size=(n, d))
+    r = rng.normal(size=(n, m))
+    weights = 1 / np.sum(r**2, axis=1)
+    weights /= weights.sum()
+    dx, dr = x - weights @ x, r - weights @ r
+    projector = dx @ np.linalg.pinv(dx)
+    coeff = np.linalg.lstsq(dr.T @ projector, -(weights @ r), rcond=None)[0]
+    expected = weights @ x + coeff @ dx
+    point, geometry = fit_projected(x, r)
+    np.testing.assert_allclose(point, expected, atol=1e-11)
+    if n <= d:
+        assert geometry is None
+        direct = np.linalg.lstsq(dr.T, -(weights @ r), rcond=None)[0]
+        np.testing.assert_allclose(point, weights @ x + direct @ dx, atol=1e-11)
+    else:
+        jac = np.linalg.lstsq(dx, dr, rcond=None)[0].T
+        metric = (geometry.axes.T * geometry.values) @ geometry.axes
+        np.testing.assert_allclose(metric, jac.T @ jac, atol=1e-11)
+        if m >= d:
+            gn = np.linalg.lstsq(jac, -(weights @ r), rcond=None)[0]
+            np.testing.assert_allclose(point, weights @ x + gn, atol=1e-11)
+
+
+def test_directions_ignore_redundant_coordinates_and_observation_order():
+    rng = np.random.default_rng(71)
+    x = rng.normal(size=(28, 4))
+    x[:, 3] = x[:, 2]
+    r = rng.normal(size=(28, 6))
+    rotation = np.linalg.qr(rng.normal(size=(6, 6)))[0]
+    order = rng.permutation(len(x))
+    p, geo = fit_projected(x, r)
+    q, _ = fit_projected(x[order], -1000 * r[order] @ rotation)
+    assert geo is None
+    assert p[3] == pytest.approx(p[2])
+    np.testing.assert_allclose(q, p, atol=1e-11)
 
 
 @needs_cma
@@ -72,7 +118,7 @@ def test_proposal_respects_optuna_controls_and_failure_fallback(monkeypatch, mod
         raise np.linalg.LinAlgError("failed solve")
 
     if mode == "failure":
-        monkeypatch.setattr(np.linalg, "lstsq", fail)
+        monkeypatch.setattr(np.linalg, "svd", fail)
     sampler = JanusSampler(seed=32, **({"fuse_start": 200} if mode == "manual" else {}))
     space = {i: optuna.distributions.FloatDistribution(-1, 1) for i in range(32)}
     if mode == "int":

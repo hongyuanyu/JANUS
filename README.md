@@ -26,7 +26,7 @@ result = minimize(lambda x: [x[0] + x[1] - 3, x[0] - x[1] - 1],
 print(result.x, result.fun, result.nfev)
 ```
 
-Return a scalar to minimize it directly, or a vector of signed errors to minimize its sum of squares. This example converges near `[2, 1]`. JANUS chooses the local model, damping and update interval automatically. [Residuals guide](docs/residuals.md) · [0.3.4 benchmarks](benchmarks/low-rank.md)
+Return a scalar to minimize it directly, or a vector of signed errors to minimize its sum of squares. This example converges near `[2, 1]`. JANUS chooses the local model, damping and update interval automatically. [Residuals guide](docs/residuals.md) · [Local model](docs/projected-model.md) · [0.3.5 benchmarks](benchmarks/projection.md)
 
 The animations show the [earlier implementation](https://github.com/hongyuanyu/JANUS/tree/1bd04f8c233b4291ab9a955abcdda2d1552b54e2). Search trajectories and evaluation counts can differ with the current defaults.
 
@@ -89,7 +89,7 @@ print(len(study.best_trials))
 <details>
 <summary>Install a wheel or load a sampler from OptunaHub</summary>
 
-Install the local single-objective wheel with `python -m pip install "janus_optuna-0.3.4-py3-none-any.whl[so]"`. The [single-objective](https://hub.optuna.org/samplers/janus/) and [multi-objective](https://hub.optuna.org/samplers/janus_moo/) OptunaHub packages are released independently.
+Install the local single-objective wheel with `python -m pip install "janus_optuna-0.3.5-py3-none-any.whl[so]"`. The [single-objective](https://hub.optuna.org/samplers/janus/) and [multi-objective](https://hub.optuna.org/samplers/janus_moo/) OptunaHub packages are released independently.
 
 ```bash
 python -m pip install optunahub optuna numpy

@@ -34,10 +34,10 @@ from optuna.trial import TrialState
 from janus_optuna._geometry import (
     Geometry,
     check_damping,
+    fit_projected,
     fit_residuals,
     fit_scalar,
     regress,
-    residual_step,
     safe_scale,
 )
 from janus_optuna._pareto import _nondominated_indices
@@ -268,11 +268,9 @@ class JanusSampler(BaseSampler):
     supply nonnegative component_losses or just the scalar objective.
     x0 maps names to starting values in the original search space. sigma0
     sets the initial step size in normalized CMA-ES coordinates.
-    The default "auto" damping uses the scale and fit error of the local
-    residual model. Set gn_lambda and cmix_lambda to numbers for fixed damping.
-    By default, only a consistent residual model gets extra metric samples.
-    With automatic settings, low-rank signed errors can also provide one
-    early inverse step per population in continuous high-dimensional spaces.
+    With automatic settings, continuous signed residuals use a single
+    projected least-squares model. A window spanning the parameter space
+    also guides exploration. Numeric gn_lambda selects the damped fit.
     Scalar objectives use a single bounded local proposal per refit.
     Stalled continuous scalar searches can probe the incumbent and restart
     within the same evaluation budget.
@@ -603,10 +601,16 @@ class _JanusOptimizer:
         basis = self._geometry.axes
         return (basis.T * self._geometry.values) @ basis
 
+    def _use_projection(self):
+        return (self._signed and self._gn_pseudo_mode == self._gn_lambda == "auto"
+                and self._gn_ridge == 1.0 and self._continuous() and self._has_components())
+
     def _assemble_gn(self):
         self._geometry = None
         self._last_pseudo_mode = None
-        fuse_start = self._resolve_fuse_start(self._current_window())
+        project = self._use_projection()
+        fuse_start = (self._popsize if project and self._fuse_start == "auto"
+                      else self._resolve_fuse_start(self._current_window()))
         if len(self._win_x) < max(fuse_start, self._popsize):
             return None
         X = np.array(self._win_x)
@@ -614,7 +618,11 @@ class _JanusOptimizer:
         self._resolve_cmix_w(len(self._win_r[-1]) if has_components else 1)
         try:
             with np.errstate(over="raise", invalid="raise", divide="raise"):
-                elite, geometry = self._fit_local(X, has_components)
+                if project:
+                    self._last_pseudo_mode = "gn_residual"
+                    elite, geometry = fit_projected(X, np.asarray(self._win_r))
+                else:
+                    elite, geometry = self._fit_local(X, has_components)
                 if self._cmix_pseudo_mode != self._gn_pseudo_mode and self._cmix_mode != "reshape":
                     other = self._pseudo(X, self._cmix_pseudo_mode)
                     if other is not None and other["mode"] != "linear":
@@ -824,24 +832,11 @@ class _JanusOptimizer:
         interval = self._fuse_every
         if interval == "auto":
             ready = len(self._win_x) > self._d if self._has_components() else self._can_fit_quadratic()
-            interval = 1 if ready else 4
+            interval = 1 if ready or self._use_projection() else 4
         if self._generation % interval == 0:
             elite = self._assemble_gn()
             if self._cmix_mode == "reshape":
                 self._cmix_shape_C()
-        # Before the window spans parameter space, the same proposal slot
-        # can use a direct inverse fit from signed residual differences.
-        if (elite is None and self._signed and len(self._win_x) <= self._d
-                and self._fuse_start == self._fuse_every == self._gn_window == "auto"
-                and self._gn_pseudo_mode == self._gn_lambda == self._cmix_candidate_frac == "auto"
-                and self._continuous() and self._has_components()):
-            try:
-                with np.errstate(over="raise", invalid="raise", divide="raise"):
-                    step = residual_step(np.asarray(self._win_x), np.asarray(self._win_r))
-                    if step is not None and np.isfinite(step).all():
-                        elite = np.clip(step, self._lo_np, self._hi_np)
-            except (np.linalg.LinAlgError, FloatingPointError):
-                self._gn_fail += 1
         xs = self._es.ask_population()
         if self._cmix_mode in ("candidates", "candidate", "portfolio", "hybrid"):
             fraction = self._cmix_candidate_frac

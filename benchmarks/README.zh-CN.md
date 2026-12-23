@@ -1,6 +1,6 @@
 # JANUS 0.3.0 本地验收
 
-[0.3.4 高维残差搜索](low-rank.zh-CN.md) · [0.3.3 多参数联合试探](joint-search.zh-CN.md) · [0.3.2 自适应重启实验](restarts.zh-CN.md) · [查看 0.3.1 的 BBOB、MINPACK 与回归结果](validation.zh-CN.md)
+[0.3.5 统一局部模型](projection.zh-CN.md) · [0.3.4 高维残差搜索](low-rank.zh-CN.md) · [0.3.3 多参数联合试探](joint-search.zh-CN.md) · [0.3.2 自适应重启实验](restarts.zh-CN.md) · [查看 0.3.1 的 BBOB、MINPACK 与回归结果](validation.zh-CN.md)
 
 本次比较以 [JANUS 主线 00b348c](https://github.com/hongyuanyu/JANUS/tree/00b348c301ddd93e4de44dec3df05753a8c9c010) 的 NumPy 版为基准。所有性能结果来自本机合成任务，未使用真实相机或无人机。pycma PR #404 的实验与本次评估分开。
 

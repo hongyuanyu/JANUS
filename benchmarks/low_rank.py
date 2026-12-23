@@ -124,14 +124,15 @@ def case(spec):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("method", choices=("0.3.3", "0.3.4", "trf"))
+    parser.add_argument("method", choices=("0.3.3", "0.3.4", "0.3.5", "trf"))
     parser.add_argument("--workers", type=int, default=6)
+    parser.add_argument("--start", type=int, default=8101)
     parser.add_argument("--output", type=Path, default=Path("."))
     args = parser.parse_args()
     args.output.mkdir(exist_ok=True, parents=True)
     jobs = [
         (args.method, t, d, k, seed)
-        for seed in range(8101, 8111)
+        for seed in range(args.start, args.start + 10)
         for d in DIMS
         for k in RANKS
         for t in TASKS

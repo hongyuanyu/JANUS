@@ -1,21 +1,21 @@
 """Validate the paired CSVs and recompute success and first-hit statistics."""
 
+import argparse
 import csv
 import itertools
 import math
 import statistics
-import sys
 from pathlib import Path
 
 from low_rank import BUDGET, DIMS, NOISE, RANKS, TASKS
 
 
-def read(folder, method):
+def read(folder, method, start):
     with (folder / f"{method}.csv").open(newline="") as stream:
         rows = list(csv.DictReader(stream))
     cases = {(r["task"], int(r["d"]), int(r["k"]), int(r["seed"])): r for r in rows}
     assert len(rows) == len(cases)
-    assert set(cases) == set(itertools.product(TASKS, DIMS, RANKS, range(8101, 8111)))
+    assert set(cases) == set(itertools.product(TASKS, DIMS, RANKS, range(start, start + 10)))
     for r in rows:
         assert r["method"] == method
         assert 0 < int(r["calls"]) <= BUDGET
@@ -32,13 +32,20 @@ def solved(row, budget=300):
 
 
 if __name__ == "__main__":
-    path = Path(sys.argv[1])
-    old, new, trf = (read(path, name) for name in ("0.3.3", "0.3.4", "trf"))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("path", type=Path)
+    parser.add_argument("--versions", nargs=2, default=["0.3.3", "0.3.4"])
+    parser.add_argument("--start", type=int, default=8101)
+    args = parser.parse_args()
+    old, new = (read(args.path, name, args.start) for name in args.versions)
+    methods = [old, new]
+    if (args.path / "trf.csv").exists():
+        methods.append(read(args.path, "trf", args.start))
     assert all(old[k]["initial"] == new[k]["initial"] for k in old)
     print("old only", sum(solved(old[k]) and not solved(new[k]) for k in old))
     print("new only", sum(solved(new[k]) and not solved(old[k]) for k in old))
     print("method group n solved@25/50/100/200/300 median_first_hit median_final_error")
-    for cases in (old, new, trf):
+    for cases in methods:
         for group in ("all", *TASKS, *DIMS):
             selected = [v for (t, d, _, _), v in cases.items() if group in ("all", t, d)]
             counts = [sum(solved(r, b) for r in selected) for b in (25, 50, 100, 200, 300)]

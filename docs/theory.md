@@ -21,7 +21,7 @@ x_+=x_c-Mr_c,\qquad P=AA^+.
 \boxed{\|F(x)\|^2-\|F(x_+)\|^2=\|J(x-x_+)\|^2.}
 ```
 
-**Derivation.** Since $`F`$ is affine, we have $`r_c=F(x_c)`$ and $`Y=DJ^\top`$, hence $`A=JB`$ and $`JM=P`$. Thus $`F(x_+)=(I-P)r_c`$ is orthogonal to the column space of $`A`$. Since $`D=UU^\top D`$, the columns of $`B`$ span the sample displacements. The affine hull is $`x_c+\operatorname{col}(B)`$. Residual differences between any two points in this hull belong to the column space of $`A`$. Squaring both sides of $`F(x)=F(x_+)+J(x-x_+)`$ gives the identity.
+**Derivation.** Since $`F`$ is affine, we have $`r_c=F(x_c)`$ and $`Y=DJ^\top`$, hence $`A=JB`$ and $`JM=P`$. Thus $`F(x_+)=(I-P)r_c`$ is orthogonal to the column space of $`A`$. Since $`D=UU^\top D`$, the columns of $`B`$ span the sample displacements. The affine hull consists of all points of the form $`x=x_c+Bz`$. Residual differences between any two points in this hull belong to the column space of $`A`$. Squaring both sides of $`F(x)=F(x_+)+J(x-x_+)`$ gives the identity.
 
 Choose the best sample in the window for $`x`$. The right side gives the exact decrease in loss from that sample. If $`A`$ and $`J`$ have equal rank, their column spaces coincide and the result holds over the whole parameter space. For example, if there are 100 parameters and $`J`$ has rank 3, four samples cover all three response directions whenever $`r_2-r_1,r_3-r_1,r_4-r_1`$ are linearly independent.
 

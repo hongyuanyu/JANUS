@@ -64,7 +64,8 @@ def test_signed_metric_recovers_jacobian_for_equal_scores():
     jacobian = np.diag([2.0, -3.0])
     r = x @ jacobian.T
     signed = _fit_component_metric(x, r, 0.0, signed=True)
-    np.testing.assert_allclose(signed, jacobian.T @ jacobian)
+    # LAPACK can leave roundoff in the analytically zero off-diagonal entries.
+    np.testing.assert_allclose(signed, jacobian.T @ jacobian, rtol=1e-14, atol=1e-14)
     np.testing.assert_allclose(_fit_component_metric(x, r**2, 0.0), 0.0)
 
 

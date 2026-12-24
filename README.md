@@ -37,7 +37,7 @@ With signed residuals, JANUS estimates how each error responds to changes in the
 
 [![JANUS fits a Jacobian, proposes candidates and returns the observed errors to the next fit.](assets/how_janus_works.gif)](examples/how_janus_works.py)
 
-[100-D search in 3D](assets/search_3d.gif) · [Local model](docs/projected-model.md) · [Proofs and limitations](docs/theory.md)
+[100-D search in 3D](assets/search_3d.gif) · [Local model](docs/projected-model.md) · [Derivation of a residual step](docs/theory.md)
 
 ## Examples
 

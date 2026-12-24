@@ -1,4 +1,4 @@
-"""Check the identities, hypotheses and failure cases in docs/theory.md."""
+"""Check residual projections, scalar fits and recovery probes on small examples."""
 
 from itertools import permutations, product
 

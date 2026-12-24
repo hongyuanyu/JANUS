@@ -37,7 +37,7 @@ print(result.x)  # [2. 1.]
 
 [![JANUS 根据历史误差估计雅可比矩阵，生成候选点，再用新一轮的评估结果更新模型。](assets/how_janus_works.gif)](examples/how_janus_works.py)
 
-[用三维轨迹观察 100 维搜索](assets/search_3d.gif) · [局部模型](docs/projected-model.zh-CN.md) · [数学证明与适用条件](docs/theory.zh-CN.md)
+[用三维轨迹观察 100 维搜索](assets/search_3d.gif) · [局部模型](docs/projected-model.zh-CN.md) · [残差投影的单步推导](docs/theory.zh-CN.md)
 
 ## 应用示例
 

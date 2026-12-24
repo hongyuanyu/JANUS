@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "janus-optuna"
-version = "0.3.7"
-description = "Black-box optimization for AI4Science with online Jacobian estimates and Optuna samplers for CMA-ES and NSGA-II."
+version = "0.4.0"
+description = "JANUS optimization for scalar objectives and signed residuals, with Optuna samplers for CMA-ES and NSGA-II."
 readme = "README.md"
 requires-python = ">=3.9"
 license = "Apache-2.0"
@@ -45,25 +45,22 @@ classifiers = [
 dependencies = [
     "optuna>=3.0",
     "numpy>=1.21",
+    # JANUS uses covariance and RNG state from the 0.13 cmaes API.
+    "cmaes>=0.13.1,<0.14",
 ]
 
 [project.optional-dependencies]
-# JANUS uses covariance and RNG state from the 0.13 cmaes API.
-so = [
-    "cmaes>=0.13.1,<0.14",
-]
+# Compatibility with existing installation commands.
+so = []
 ray = [
-    "cmaes>=0.13.1,<0.14",
     "ray[tune]>=2.61,<3",
 ]
 pymoo = ["pymoo>=0.6.2,<0.7"]
 examples = [
     "matplotlib>=3.7",
     "pillow>=9.1",
-    "cmaes>=0.13.1,<0.14",
 ]
 dev = [
-    "cmaes>=0.13.1,<0.14",
     "pytest>=7.0",
     "pytest-cov>=4",
 ]
@@ -77,7 +74,7 @@ Issues = "https://github.com/hongyuanyu/JANUS/issues"
 Paper = "https://arxiv.org/abs/2608.22862"
 
 [tool.setuptools]
-packages = ["janus_optuna"]
+packages = ["janus_opt", "janus_optuna"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

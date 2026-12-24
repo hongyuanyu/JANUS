@@ -15,28 +15,29 @@
 
 ## 快速上手
 
-安装 `python -m pip install ".[so]"` 后，可以直接把函数、参数范围和评估预算交给 JANUS。
+在仓库根目录运行 `python -m pip install .`。单目标和多目标优化只需安装一次。
 
 ```python
-from janus_optuna import minimize
+from janus_opt import minimize
 
-result = minimize(lambda x: [x[0] + x[1] - 3, x[0] - x[1] - 1],
-                  bounds=[(-5, 5), (-5, 5)], max_evals=100, seed=0)
+def errors(x):
+    return [x[0] + x[1] - 3, x[0] - x[1] - 1]
+
+result = minimize(errors, bounds=[(-5, 5)] * 2, max_evals=100, seed=0)
 print(result.x, result.fun, result.nfev)
 ```
 
-返回一个数时，JANUS 直接最小化这个数。返回一维误差向量时，JANUS 保留误差方向并最小化平方和。上例的解为 `[2, 1]`。默认自动选择局部模型、阻尼和更新频率。[使用说明](docs/residuals.zh-CN.md) · [统一局部模型](docs/projected-model.zh-CN.md) · [0.3.7 版实验与复现](benchmarks/feedback.zh-CN.md)
+返回一个数时，JANUS 直接最小化它。返回一维带符号误差向量时，JANUS 最小化误差平方和。上例的解为 `[2, 1]`。如果已有候选解，可传入 `x0=[0, 0]`，再用 `target=1e-10` 让搜索达标即停。
+
+[初始点、回调和批量评估](docs/minimize.zh-CN.md) · [残差用法](docs/residuals.zh-CN.md) · [数学模型](docs/projected-model.zh-CN.md)
+
+| 使用场景 | 接口 | 示例 |
+| --- | --- | --- |
+| 连续参数优化 | `minimize` | [批量校准颜色矩阵](examples/batch_calibration.py) |
+| Optuna 单目标 | `JanusSampler` | [冷却曲线拟合](examples/cooling.py) · [平移球函数](examples/single_objective.py) |
+| Optuna 多目标 | `JanusMooCmixSampler` | [悬臂梁设计](examples/beam_design.py) · [ZDT1](examples/multi_objective.py) |
 
 首页动图记录的是[早期版本](https://github.com/hongyuanyu/JANUS/tree/1bd04f8c233b4291ab9a955abcdda2d1552b54e2)的搜索过程。当前版本的轨迹和达标次数会有所不同。
-
-在仓库根目录或解压后的源码目录中，按优化目标选择安装命令。
-
-| 优化目标 | 安装命令 | 采样器 | 示例 |
-| --- | --- | --- | --- |
-| 多目标 | `python -m pip install .` | `JanusMooCmixSampler` | [悬臂梁设计](examples/beam_design.py) · [ZDT1](examples/multi_objective.py) |
-| 单目标 | `python -m pip install ".[so]"` | `JanusSampler` | [冷却曲线拟合](examples/cooling.py) · [平移球函数](examples/single_objective.py) |
-
-多目标示例只需 Optuna 和 NumPy，运行 `python examples/beam_design.py` 即可。单目标示例使用基于 NumPy 的 cmaes，安装单目标依赖后运行 `python examples/cooling.py`。[查看两个示例的原理和结果](docs/ai-for-science.zh-CN.md)
 
 <details>
 <summary>接入自己的 Optuna 目标函数</summary>
@@ -88,7 +89,7 @@ print(len(study.best_trials))
 <details>
 <summary>安装 Wheel 或通过 OptunaHub 加载采样器</summary>
 
-在包含安装包的目录运行 `python -m pip install "janus_optuna-0.3.7-py3-none-any.whl[so]"`。OptunaHub 的[单目标采样器](https://hub.optuna.org/samplers/janus/)和[多目标采样器](https://hub.optuna.org/samplers/janus_moo/)独立发布。
+在包含安装包的目录运行 `python -m pip install janus_optuna-0.4.0-py3-none-any.whl`。OptunaHub 的[单目标采样器](https://hub.optuna.org/samplers/janus/)和[多目标采样器](https://hub.optuna.org/samplers/janus_moo/)独立发布。
 
 ```bash
 python -m pip install optunahub optuna numpy

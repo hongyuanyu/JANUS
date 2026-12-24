@@ -16,28 +16,29 @@
 
 ## Quick start
 
-Install `python -m pip install ".[so]"` from the project root to minimize a function with a fixed evaluation budget.
+Run `python -m pip install .` from the repository root. One installation covers direct optimization and both Optuna samplers.
 
 ```python
-from janus_optuna import minimize
+from janus_opt import minimize
 
-result = minimize(lambda x: [x[0] + x[1] - 3, x[0] - x[1] - 1],
-                  bounds=[(-5, 5), (-5, 5)], max_evals=100, seed=0)
+def errors(x):
+    return [x[0] + x[1] - 3, x[0] - x[1] - 1]
+
+result = minimize(errors, bounds=[(-5, 5)] * 2, max_evals=100, seed=0)
 print(result.x, result.fun, result.nfev)
 ```
 
-Return a scalar to minimize it directly, or a vector of signed errors to minimize its sum of squares. This example converges near `[2, 1]`. JANUS chooses the local model, damping and update interval automatically. [Residuals guide](docs/residuals.md) · [Local model](docs/projected-model.md) · [0.3.7 benchmarks](benchmarks/feedback.md)
+Return a scalar to minimize it directly or a vector of signed errors to minimize its sum of squares. The example converges near `[2, 1]`. To start from an existing point and stop as soon as the loss reaches a threshold, add `x0=[0, 0]` and `target=1e-10`.
+
+[Starting points, callbacks and batches](docs/minimize.md) · [Residuals guide](docs/residuals.md) · [Local model](docs/projected-model.md)
+
+| Task | Interface | Example |
+| --- | --- | --- |
+| Continuous optimization | `minimize` | [Batch color calibration](examples/batch_calibration.py) |
+| Optuna, one objective | `JanusSampler` | [Cooling curve](examples/cooling.py) · [Shifted sphere](examples/single_objective.py) |
+| Optuna, multiple objectives | `JanusMooCmixSampler` | [Beam design](examples/beam_design.py) · [ZDT1](examples/multi_objective.py) |
 
 The animations show the [earlier implementation](https://github.com/hongyuanyu/JANUS/tree/1bd04f8c233b4291ab9a955abcdda2d1552b54e2). Search trajectories and evaluation counts can differ with the current defaults.
-
-From the repository root or unpacked source release, choose a sampler and run an example.
-
-| Goal | Install | Sampler | Example |
-| --- | --- | --- | --- |
-| Multiple objectives | `python -m pip install .` | `JanusMooCmixSampler` | [Beam design](examples/beam_design.py) · [ZDT1](examples/multi_objective.py) |
-| Single objective | `python -m pip install ".[so]"` | `JanusSampler` | [Cooling curve](examples/cooling.py) · [Shifted sphere](examples/single_objective.py) |
-
-Run `python examples/beam_design.py` with Optuna and NumPy, or `python examples/cooling.py` with the NumPy-based cmaes backend. [Explore both examples](docs/ai-for-science.md)
 
 <details>
 <summary>Use your own Optuna objective</summary>
@@ -89,7 +90,7 @@ print(len(study.best_trials))
 <details>
 <summary>Install a wheel or load a sampler from OptunaHub</summary>
 
-Install the local single-objective wheel with `python -m pip install "janus_optuna-0.3.7-py3-none-any.whl[so]"`. The [single-objective](https://hub.optuna.org/samplers/janus/) and [multi-objective](https://hub.optuna.org/samplers/janus_moo/) OptunaHub packages are released independently.
+Install the local wheel with `python -m pip install janus_optuna-0.4.0-py3-none-any.whl`. The [single-objective](https://hub.optuna.org/samplers/janus/) and [multi-objective](https://hub.optuna.org/samplers/janus_moo/) OptunaHub packages are released independently.
 
 ```bash
 python -m pip install optunahub optuna numpy

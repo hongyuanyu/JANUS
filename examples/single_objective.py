@@ -8,7 +8,7 @@ from the recent evaluation trace.
 Record the signed offsets in ``signed_residuals``. Their signs distinguish
 points on opposite sides of the target with identical squared errors.
 
-From the repository root, install the optional backend with ``pip install -e ".[so]"``.
+From the repository root, install JANUS with ``python -m pip install -e .``.
 """
 
 import numpy as np

@@ -6,7 +6,7 @@ A red channel target of 100 gives predictions of 98 and 102 the same squared err
 
 ## Automatic settings
 
-Use `from janus_optuna import minimize` for bounded continuous parameters. The objective receives a 1-D NumPy array. A scalar is minimized directly. A fixed-length 1-D vector is minimized as a sum of squares. The result contains the best evaluated point `x`, its score `fun` and the number of calls `nfev`. A partial final population counts toward the exact evaluation budget.
+Use `from janus_opt import minimize` for bounded continuous parameters. By default, the objective receives a 1-D NumPy array. JANUS minimizes a scalar directly or a fixed-length vector as a sum of squares. The result contains the best evaluated point `x`, its score `fun` and the number of evaluated points `nfev`. A partial final population counts toward the budget. A target or callback can end the search early.
 
 - **Signed residuals.** The default continuous single-objective sampler solves one least-squares problem per generation in the span of observed parameter changes, starting after the first complete population. No rank setting is needed. In sequential search each record improvement earns another correction, up to half a population including the initial proposal. A full-rank fit centers guided exploration at the bounded first proposal by default. Set `cmix_candidate_center="mean"` to keep the distribution mean as the center. Setting an explicit candidate fraction disables sequential corrections. [Derivation](projected-model.md) · [Results](../benchmarks/feedback.md)
 - **Components and overrides.** Nonnegative component losses are square-rooted before fitting a local Jacobian. A numeric `gn_lambda` or a nondefault `gn_ridge` selects the conventional damped Gauss–Newton fit. Automatic exploration damping reflects mean curvature and unexplained variation.
@@ -18,7 +18,7 @@ Use `from janus_optuna import minimize` for bounded continuous parameters. The o
 
 ## Optuna
 
-From this checkout, use `python -m pip install ".[so]"` for single-objective studies. The NumPy-based `cmaes` package supplies the population update. Multi-objective studies need only `python -m pip install .`. Both samplers can use the signed errors below.
+Run `python -m pip install .` from the checkout to use either sampler. The NumPy-based `cmaes` package supplies the single-objective population update. See the [array interface](minimize.md) for direct optimization.
 
 ```python
 r = (prediction - reference).ravel()

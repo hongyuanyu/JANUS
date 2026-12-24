@@ -1,28 +1,31 @@
-"""JANUS: Jacobian-Aligned Newton-Unified Search for AI4Science.
+"""JANUS optimization and Optuna integrations.
 
 JANUS guides black-box optimization using recent evaluations of a scientific
 model or simulation. It estimates local sensitivities without simulator
 gradients or offline training. Two samplers integrate JANUS with Optuna.
 
 Exposes:
+    minimize              -- array interface for scalar losses or signed residuals.
     JanusSampler          -- single-objective sampler (NumPy-based cmaes backend).
     JanusMooCmixSampler   -- multi-objective sampler (NSGA-II host).
 
-The single-objective sampler requires cmaes. Install it
-from the repository root with ``python -m pip install ".[so]"``. The
-multi-objective sampler needs only Optuna and NumPy.
+Run ``python -m pip install .`` from the repository root for all three interfaces.
 """
 
+from janus_optuna._engine import JanusOptions
 from janus_optuna._minimize import OptimizeResult, minimize
-from janus_optuna.janus_moo_cmix import JanusMooCmixSampler
 
-__all__ = ["JanusSampler", "JanusMooCmixSampler", "OptimizeResult", "minimize"]
+__all__ = ["JanusOptions", "JanusSampler", "JanusMooCmixSampler", "OptimizeResult", "minimize"]
 
-__version__ = "0.3.7"
+__version__ = "0.4.0"
 
 
 def __getattr__(name):
-    # Lazily import JanusSampler so that MOO-only users do not need cmaes.
+    # Direct minimization needs no Optuna imports.
+    if name == "JanusMooCmixSampler":
+        from janus_optuna.janus_moo_cmix import JanusMooCmixSampler
+
+        return JanusMooCmixSampler
     if name == "JanusSampler":
         from janus_optuna.janus import JanusSampler
 

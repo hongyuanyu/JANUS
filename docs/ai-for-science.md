@@ -9,7 +9,7 @@ Fit a cooling curve from five temperature readings or search for a lighter beam 
 Two cooling curves can have the same mean squared error even when one predicts temperatures that are too high and the other predicts temperatures that are too low. The [cooling example](../examples/cooling.py) saves predicted minus observed temperatures in `signed_residuals`. JANUS uses those errors to estimate how ambient temperature and the cooling time constant affect the fit.
 
 ```bash
-python -m pip install ".[so]"
+python -m pip install .
 python examples/cooling.py
 ```
 
@@ -30,7 +30,7 @@ python examples/beam_design.py
 
 For relative width $w$ and height $h$ in $[0.5, 2]$, relative mass is $wh$ and relative tip deflection is $1/(wh^3)$. With deflection capped at its original value, the minimum relative mass is $2^{-2/3}$. The theoretical maximum mass reduction in this model is **37.0%**.
 
-Change the limit in the [notebook](../examples/beam_design.ipynb) to select another design from the same run. For local use, install Matplotlib and open it in Jupyter. In [Colab](https://colab.research.google.com/github/hongyuanyu/JANUS/blob/main/examples/beam_design.ipynb), upload `janus_optuna-0.3.7.tar.gz` to the runtime before running the cells.
+Change the limit in the [notebook](../examples/beam_design.ipynb) to select another design from the same run. For local use, install Matplotlib and open it in Jupyter. In [Colab](https://colab.research.google.com/github/hongyuanyu/JANUS/blob/main/examples/beam_design.ipynb), upload `janus_optuna-0.4.0.tar.gz` to the runtime before running the cells.
 
 ### Beam design comparison
 

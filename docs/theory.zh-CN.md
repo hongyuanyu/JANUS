@@ -119,7 +119,7 @@ $$
 
 **命题 4（实际评估点的误差界）。** 设观测 $r_i=F(x_i)+e_i$ 且 $\|e_i\|\le\nu_i$。对原始候选点 $p$ 及其预测残差 $\widehat r$，用同一组系数表示 $p=\sum c_i x_i$、$\widehat r=\sum c_i r_i$、$\sum c_i=1$。第一次投影用命题 1 的系数。反馈步先用 $(1-\theta,\theta)$ 表示 $(\bar x,\bar r)$，再把 $-C^\top U A^+\bar r$ 加到原窗口的系数上。参考点按 $a$ 展开，重复记录可合并。
 
-令 $y$ 为最终送去评估的点，包含[盒约束和步长限制](../janus_optuna/janus.py)。若 $F$ 在这些样本与 $y$ 的凸包上可微且雅可比为 $L$-Lipschitz，则
+令 $y$ 为最终送去评估的点，包含[盒约束和步长限制](../janus_optuna/_engine.py)。若 $F$ 在这些样本与 $y$ 的凸包上可微且雅可比为 $L$-Lipschitz，则
 
 $$
 \boxed{\|F(y)-\widehat r\|\le

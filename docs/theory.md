@@ -119,7 +119,7 @@ $$
 
 **Proposition 4 (error at the evaluated point).** Let $r_i=F(x_i)+e_i$, $\|e_i\|\le\nu_i$. Represent the raw proposal and predicted residual with shared coefficients $p=\sum c_i x_i$, $\widehat r=\sum c_i r_i$, $\sum c_i=1$. For the first step use Proposition 1. For feedback, start with $(1-\theta,\theta)$ on records $(1,0)$, then add $-C^\top U A^+\bar r$ to the original window coefficients. Expand the anchor using $a$ and combine repeated records.
 
-Let $y$ be the site actually evaluated after [box and step limits](../janus_optuna/janus.py). If $F$ has an $L$-Lipschitz Jacobian on the convex hull of these observations and $y$, then
+Let $y$ be the site actually evaluated after [box and step limits](../janus_optuna/_engine.py). If $F$ has an $L$-Lipschitz Jacobian on the convex hull of these observations and $y$, then
 
 $$
 \boxed{\|F(y)-\widehat r\|\le

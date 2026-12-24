@@ -10,7 +10,7 @@ When only a few combinations of parameters affect the outputs, observations may 
 
 For a continuous single objective with signed residuals, the automatic sampler can use the existing local proposal slot when the standard Gauss–Newton step is unavailable and the window contains at most as many observations as parameters. Let x and r be the means of the observed points and residuals, weighted by inverse squared residual norm. Stack the differences from these means as rows of ΔX and ΔR. Find the minimum-norm w minimizing ‖ΔRᵀw + r‖, then propose x + ΔXᵀw.
 
-The numerical rank of ΔR must be positive, with at least twice as many observed differences (sample count minus one) as independent directions. The existing step limit and bounds apply. This requires no rank setting or extra calls. Scalar, unsigned component, discrete and multi-objective searches retain their previous policies. [Calculation](../janus_optuna/_geometry.py) · [Sampling](../janus_optuna/janus.py)
+The numerical rank of ΔR must be positive, with at least twice as many observed differences (sample count minus one) as independent directions. The existing step limit and bounds apply. This requires no rank setting or extra calls. Scalar, unsigned component, discrete and multi-objective searches retain their previous policies. [Calculation](../janus_optuna/_geometry.py) · [Sampling](../janus_optuna/_engine.py)
 
 ## Paired results
 

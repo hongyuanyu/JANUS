@@ -1,0 +1,25 @@
+name,flight,mode,path,flagged,length,windows,fresh,filtered
+UWB dataset/tdoa/2021-02-12_10:44:19_tdoa_star.csv,104419,tdoa,star,False,58.26,5,6213,65
+UWB dataset/tdoa/2021-02-12_13:49:55_tdoa_square_BAD.csv,134955,tdoa,square,True,57.88,5,4528,80
+UWB dataset/tdoa/2021-02-12_13:52:23_tdoa_square.csv,135223,tdoa,square,False,57.98,5,7760,106
+UWB dataset/tdoa/2021-02-12_13:55:11_tdoa_triangle.csv,135511,tdoa,triangle,False,42.8,4,6513,61
+UWB dataset/tdoa/2021-02-12_13:56:00_tdoa_triangle.csv,135600,tdoa,triangle,False,42.8,4,6281,70
+UWB dataset/tdoa/2021-02-12_13:58:26_tdoa_octagon_BAD.csv,135826,tdoa,octagon,True,46.86,4,2254,22
+UWB dataset/tdoa/2021-02-12_14:00:34_tdoa_octagon.csv,140034,tdoa,octagon,False,46.97,4,6942,80
+UWB dataset/tdoa/2021-02-12_14:05:09_tdoa_star.csv,140509,tdoa,star,False,61.0,5,9445,80
+UWB dataset/tdoa/2021-02-12_14:06:55_tdoa_hourglass.csv,140655,tdoa,hourglass,False,53.34,5,7679,65
+UWB dataset/tdoa/2021-02-12_14:13:51_tdoa_hourglass_BAD.csv,141351,tdoa,hourglass,True,53.65,5,3405,40
+UWB dataset/tdoa/2021-02-12_14:15:41_tdoa_random.csv,141541,tdoa,random,False,60.6,5,2941,24
+UWB dataset/tdoa/2021-02-12_14:18:57_tdoa_random.csv,141857,tdoa,random,False,61.33,5,8251,98
+UWB dataset/twr/2021-02-12_09:41:16_twr_triangle.csv,094116,twr,triangle,False,43.85,4,10633,0
+UWB dataset/twr/2021-02-12_09:43:34_twr_triangle.csv,094334,twr,triangle,False,43.82,4,10823,0
+UWB dataset/twr/2021-02-12_09:44:51_twr_octagon.csv,094451,twr,octagon,False,48.18,4,11857,0
+UWB dataset/twr/2021-02-12_09:46:15_twr_octagon.csv,094615,twr,octagon,False,46.27,4,11156,0
+UWB dataset/twr/2021-02-12_09:48:14_twr_hourglass.csv,094814,twr,hourglass,False,52.25,5,12647,0
+UWB dataset/twr/2021-02-12_09:51:57_twr_hourglass.csv,095157,twr,hourglass,False,53.18,5,13020,0
+UWB dataset/twr/2021-02-12_09:53:31_twr_random.csv,095331,twr,random,False,64.33,6,15246,0
+UWB dataset/twr/2021-02-12_09:56:09_twr_random.csv,095609,twr,random,False,67.94,6,16410,0
+UWB dataset/twr/2021-02-12_10:05:30_twr_star.csv,100530,twr,star,False,61.39,5,14765,0
+UWB dataset/twr/2021-02-12_10:09:28_twr_star.csv,100928,twr,star,False,61.98,5,15198,0
+UWB dataset/twr/2021-02-12_13:26:02_twr_square.csv,132602,twr,square,False,55.74,5,11526,0
+UWB dataset/twr/2021-02-12_13:43:51_twr_square.csv,134351,twr,square,False,55.01,5,13589,0

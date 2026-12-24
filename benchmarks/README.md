@@ -1,6 +1,28 @@
-# JANUS 0.3.0 default settings
+# JANUS benchmarks
+
+## Choosing a solver with a limited evaluation budget
+
+JANUS 0.3.7 reuses a vector of signed errors from each model call. The [projected model](../docs/projected-model.md) can take a step before it identifies every parameter direction. A strict improvement permits a further correction within the current generation. [Theory](../docs/theory.md) · [Changes since 0.3.5](feedback.md)
+
+| Dataset and measure | Budget per run | JANUS | CMA-ES | DFO-LS | Dense TRF |
+| --- | --- | ---: | ---: | ---: | ---: |
+| [BAL](real_world/results/bal_summary.csv), held-out RMSE in pixels ↓ | 144 | 4.823 | 10.084 | 9.614 | 10.084 |
+| [4TU](flight/results/summary.csv), mean flight RMSE in meters ↓ | 630 per window | 0.593 | 1.204 | 0.578 | 0.578 |
+| [NIST](real_world/results/nist_summary.csv), within 1% of certified sum of squares ↑ | 100 × dimension | 67.8% | 42.8% | 97.2% | 97.2% |
+
+Each evaluation uses all training observations. JANUS, DFO-LS and trust-region reflective least squares (TRF) receive residual vectors. CMA-ES receives the sum of squares. Finite differences count against the budget. These comparisons measure evaluation efficiency. For inexpensive models, numerical fitting overhead can dominate [elapsed time](flight/results/timings.csv).
+
+- **Camera calibration.** The [Dubrovnik data](https://grail.cs.washington.edu/projects/bal/dubrovnik.html) supply 16 cameras with fixed landmarks. Fit 144 parameters on 1,024 observations and score on 41,851 held-out observations. JANUS halved training loss after a median 47 calls across ten seeds. Dense TRF and DFO-LS took 146 calls. TRF with a supplied camera sparsity pattern took 11 calls and reached 4.632 px at 144 calls. [Protocol and reproduction](real_world/README.md)
+- **Offline drone localization.** Fit 21 three-dimensional positions per window to [4TU UWB measurements](https://doi.org/10.4121/14827680.v1). Use motion capture only for scoring. The primary comparison covers 100 windows from 21 flights without a data-quality flag. Take the median across five seeds for each flight, then average across flights. JANUS had lower error than CMA-ES on [all 21 flights](flight/results/long_by_flight.csv) at 630 calls. At 6,300 calls per window the means were 0.578 and 0.623 m. [Protocol and reproduction](flight/README.md)
+- **Curve fitting.** Run both starting points on 18 observed-data [NIST models](https://www.itl.nist.gov/div898/strd/nls/nls_main.shtml), with ten seeds for stochastic methods. For these two- to nine-parameter fits, specialized least-squares solvers were more reliable. [Per-model scores](real_world/results/nist_by_problem.csv)
+
+For scalar feedback alone, the [0.3.5 and 0.3.7 BBOB runs](results/v037/bbob) matched on all 960 cases. This comparison uses the standalone solver. Each upstream integration has its own defaults and evaluation protocol.
+
+## Version history
 
 [0.3.7 feedback and exploration](feedback.md) · [0.3.5 unified local model](projection.md) · [0.3.4 residual search](low-rank.md) · [0.3.3 joint exploration](joint-search.md) · [0.3.2 adaptive restarts](restarts.md) · [See the 0.3.1 BBOB, MINPACK and regression results.](validation.md)
+
+## JANUS 0.3.0 default settings
 
 Compare the public Optuna sampler against [the 0.2.0 NumPy implementation](https://github.com/hongyuanyu/JANUS/tree/00b348c301ddd93e4de44dec3df05753a8c9c010) with the same per-task budgets. Both use `JanusSampler(seed=seed)`. These are local synthetic tests. They do not measure camera hardware, flight performance or the separate pycma PR.
 

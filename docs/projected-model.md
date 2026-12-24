@@ -1,6 +1,6 @@
 # A unified local model for JANUS
 
-[中文](projected-model.zh-CN.md) · [Validation](../benchmarks/feedback.md) · [Usage](residuals.md)
+[中文](projected-model.zh-CN.md) · [Theorems and counterexamples](theory.md) · [Validation](../benchmarks/feedback.md) · [Usage](residuals.md)
 
 The same coefficients describe a parameter displacement and the residual change predicted by the observations. A small window can support a step in the sampled subspace. As the observations span the parameter space, the same model identifies a full Jacobian.
 
@@ -55,23 +55,33 @@ $$
 \|r_c\|_2^2-\|r(x_{\rm trial})\|_2^2=\|AA^+r_c\|_2^2\geq 0 .
 $$
 
-The unconstrained proposal removes the reachable residual component in one step. It reaches zero precisely when $r_c$ lies in the range of $A$. The comparison is with the reference point. The best observation may already be better. For nonlinear residuals, $r_c$ can differ from $r(x_c)$. Noise, rank truncation, bounds and the CMA-ES step limit also affect the actual trial.
+Each $x_i-x_c$ lies in the range of $B$. The raw proposal minimizes the residual norm on the affine hull of the window, so it does at least as well as its best sample. If $A$ and $J$ have equal rank, the proposal also attains the unconstrained global minimum. It reaches zero precisely when $r_c$ lies in the range of $A$. Nonlinearity, noise, rank truncation and step limits can change the result. See the [proofs and counterexamples](theory.md).
 
 For example, take $r(x)=(x_1+x_2-1,\,2)$. If the observations vary $x_1+x_2$, the first channel can be eliminated. The second channel is constant, so the smallest squared error is 4.
 
-## 4. Other local models
+## 4. Which directions do the data determine?
 
-The more general quadratic form below has a minimum-norm solution when $H$ is positive semidefinite and $g$ is in its range.
+**Fit the observations first. Among equally good fits, choose the smallest correction.** For a positive semidefinite $H$ with $g$ in its range, the minimum-norm undamped step is
 
 $$
 q(z)=g^\top z+\tfrac12 z^\top H z,\qquad
 z_*=-H^+g,\qquad p=Bz_* .
 $$
 
-- Signed residuals give $H=A^\top A$ and $g=A^\top r_c$. The implementation factors $A$ directly to avoid squaring its condition number.
-- The scalar quadratic uses $B=I$, fitted positive curvature, a projected gradient and damping. Scalar scores alone generally cannot recover the original residual directions.
-- When parameter directions are fully covered, exploratory samples use the damped inverse metric $(\widehat J^\top\widehat J+\lambda I)^{-1}$, normalized to the trace of the host distribution. With incomplete coverage, the projected step is available but the metric does not steer exploration.
-- Population updates, restart decisions and Pareto ranking retain their respective policies. The local argument supplies no global convergence guarantee for the stochastic optimizer.
+**Signed residuals.** Set $H=A^\top A$ and $g=A^\top r_c$. The default projection factors $A$ directly to avoid the normal equations. For an explicitly undamped metric step, divide only along numerically resolved directions of positive curvature. Starting at $(1,-1)$, the shortest displacement satisfying $x+2y=0.25$ is $(0.25,0.5)$. Appending a zero residual channel leaves it unchanged.
+
+**Scalar scores.** Anchor at the best sample. Fit the scaled score differences $y_i$ to normalized displacements $u_i$ using isotropic curvature $\tau I$ and a symmetric correction $S$.
+
+$$
+\min_{b,\tau,S}\sum_i\left[y_i-b^\top u_i-\tfrac12 u_i^\top(\tau I+S)u_i\right]^2
++\frac{\rho}{2n}\|S\|_F^2 .
+$$
+
+The weight $\rho$ is `gn_ridge`. At zero, minimize fitting error first, then choose the smallest $\|S\|_F$. For example, samples confined to the two coordinate axes leave the mixed term undetermined. The minimum-norm fit sets it to zero.
+
+Why do pairwise inner products suffice? Write $T_i=(u_i^\top,\|u_i\|^2/2)$. The optimal correction has the form $S=\sum_i\alpha_i u_i u_i^\top$ with $T^\top\alpha=0$. Thus $\operatorname{tr} S=0$ and $\tau$ accounts for all isotropic curvature. Substituting $S$ gives the kernel $K_{ij}=(u_i^\top u_j)^2/2$. At $\rho=0$ the anchor gives a zero equation, so the implementation uses least squares to handle dependencies. For the step, set $B=I$, retain positive curvature and the corresponding gradient components, then apply the damping specified by `gn_lambda`.
+
+**Steps and exploration.** A step can leave undetermined directions untouched. Exploration must also assign them variance. With full parameter coverage, the residual model guides exploration with $(\widehat J^\top\widehat J+\lambda I)^{-1}$, normalized to the trace of the host distribution. A singular metric with exploration damping disabled leaves the native draws in place. These statements concern the local model only.
 
 ## 5. Spending the next evaluation
 
@@ -91,7 +101,7 @@ The first pair consists of the weighted reference and the first evaluated propos
 
 A sequential proposal earns another evaluation only when it strictly improves the best score observed so far. Counting the first proposal, at most $\lfloor N/2\rfloor$ slots in the default population are used for local steps. A miss, a missing result or an order mismatch leaves the remaining samples intact. An explicit candidate fraction or multiple sampler workers disable sequential corrections. Once the fit spans parameter space, guided samples default to the bounded first proposal as their center. Native CMA-ES samples still use the distribution mean.
 
-No extra objective calls are needed. Noisy scores can still misrank candidates. The affine result in section 3 applies only to the initial projection. See the [paired results and failure cases](../benchmarks/feedback.md).
+The evaluation budget stays fixed. Noisy scores can still misrank candidates. For affine residuals the secant correction acts as two successive orthogonal projections, as shown in the [theory note](theory.md). See also the [paired results and failure cases](../benchmarks/feedback.md).
 
 ## 6. Implementation and tests
 

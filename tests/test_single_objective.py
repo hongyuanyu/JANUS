@@ -80,6 +80,27 @@ def test_signed_residuals_preserve_direction() -> None:
 
 
 @pytest.mark.skipif(_backend_error is not None, reason="Requires the so extra")
+@pytest.mark.parametrize("signed", [False, True])
+def test_zero_regularization_keeps_an_identifiable_local_step(signed):
+    def objective(trial):
+        r = trial.suggest_float("x", -2., 2.) - .25
+        if signed:
+            r += 2 * trial.suggest_float("y", -2., 2.)
+            trial.set_user_attr("signed_residuals", [r, 0.])
+        return r * r
+
+    sampler = JanusSampler(seed=6, cma_opts={"popsize": 4}, n_startup_trials=4,
+                           gn_ridge=0., gn_lambda=0., fuse_start=4, fuse_every=1, kappa=100.)
+    study = optuna.create_study(sampler=sampler)
+    for x, y in [(-1., -1.), (0., 1.), (1., -1.), (1., 1.)]:
+        study.enqueue_trial({"x": x, "y": y} if signed else {"x": x})
+    study.optimize(objective, n_trials=5)
+    # From (1,-1) the shortest correction of x + 2y = 0.25 is (0.25,0.5).
+    expected = {"x": 1.25, "y": -.5} if signed else {"x": .25}
+    assert study.trials[4].params == pytest.approx(expected)
+
+
+@pytest.mark.skipif(_backend_error is not None, reason="Requires the so extra")
 def test_completed_points_are_batched_once() -> None:
     sampler = JanusSampler(seed=5, cma_opts={"popsize": 4}, n_startup_trials=10)
     study = optuna.create_study(sampler=sampler)

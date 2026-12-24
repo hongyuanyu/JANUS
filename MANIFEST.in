@@ -1,6 +1,6 @@
 include README.zh-CN.md
 recursive-include docs *.md
-recursive-include benchmarks *.py *.md *.csv
+recursive-include benchmarks *.py *.md *.csv *.png requirements.txt sources.sha256
 recursive-include examples *.py *.ipynb
 recursive-include assets *.png *.gif
 include assets/sphere-int-seeds.csv

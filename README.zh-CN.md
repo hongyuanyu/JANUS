@@ -152,6 +152,18 @@ python -m examples.search_3d
 
 ## 实验结果
 
+### 0.3.7 改进了什么
+
+JANUS 每代只拟合一次局部模型。当修正后的候选解刷新历史最优值时，算法会利用带符号误差的变化继续修正下一步。修正和探索共用原有种群的评估预算。[数学推导](docs/theory.zh-CN.md) · [新旧版本对照](benchmarks/feedback.zh-CN.md)
+
+| 任务 | 评估预算 | JANUS 0.3.7 | 对照结果 |
+| --- | --- | ---: | --- |
+| [MINPACK](benchmarks/feedback.zh-CN.md) 达标数 | 最多为维度的 200 倍 | **765/840** | 0.3.5 为 649/840，新版总评估次数减少 **31.1%** |
+| [相机校准](benchmarks/real_world/README.md)，144 个参数 | 144 次 | **4.823 像素** | CMA-ES 10.084，DFO-LS 9.614，稀疏 TRF 4.632 |
+| [无人机定位](benchmarks/flight/README.md)，63 个参数 | 每个窗口 630 次 | **0.593 米** | CMA-ES 1.204，DFO-LS 0.578，TRF 0.578 |
+
+后两项分别统计留出观测的重投影均方根误差和 21 次离线飞行的平均三维定位均方根误差。JANUS 读取带符号误差，CMA-ES 只读取误差平方和。仅提供标量的 BBOB 测试中，新旧版本均解出 433/960 例。[实验条件与适用范围](benchmarks/README.zh-CN.md)
+
 ### 单目标收敛对比
 
 在 10 维算例的 21 组实验中，JANUS 首次达标所需评估次数的中位数比 CMA-ES 低 **76%**。[另见悬臂梁设计对照实验](docs/ai-for-science.zh-CN.md#悬臂梁设计对比)

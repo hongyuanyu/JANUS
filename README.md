@@ -165,6 +165,18 @@ Each residual tile averages 10 components over one generation. Each Jacobian til
 
 ## Research results
 
+### What changed in 0.3.7
+
+JANUS fits one local model per generation. When a correction sets a new best score, JANUS uses the observed change in signed errors to refine the next proposal. Corrections share the population budget with exploration. [Derivation](docs/theory.md) · [Paired runs](benchmarks/feedback.md)
+
+| Task | Evaluation budget | JANUS 0.3.7 | Comparison |
+| --- | --- | ---: | --- |
+| [MINPACK](benchmarks/feedback.md), solved | Up to 200 × dimension | **765/840** | 649/840 with 0.3.5, **31.1% fewer total calls** with 0.3.7 |
+| [Camera calibration](benchmarks/real_world/results/bal_summary.csv), 144 parameters | 144 calls | **4.823 px** | 10.084 CMA-ES, 9.614 DFO-LS, 4.632 sparse TRF |
+| [Drone localization](benchmarks/flight/results/summary.csv), 63 parameters | 630 calls per window | **0.593 m** | 1.204 CMA-ES, 0.578 DFO-LS, 0.578 TRF |
+
+The last two rows show held-out reprojection RMSE and mean 3D positioning RMSE over 21 recorded flights. JANUS uses signed errors and CMA-ES receives their sum of squares. With scalar feedback alone, both JANUS versions solved 433/960 BBOB cases. [Data, protocols and solver trade-offs](benchmarks/README.md)
+
 ### Single-objective convergence
 
 On the 10-dimensional example, JANUS reduced the median number of evaluations to target by **76%** across 21 seeds. [Compare beam designs](docs/ai-for-science.md#beam-design-comparison)

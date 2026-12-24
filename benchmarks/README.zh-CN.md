@@ -1,6 +1,20 @@
-# JANUS 0.3.0 本地验收
+# JANUS 性能与复现
+
+## 评估预算有限时如何选算法
+
+0.3.7 用[投影模型](../docs/projected-model.zh-CN.md)从已经观测到的方向估计修正步。每代拟合一次，只有刷新历史最优值才继续修正。与 0.3.5 相比，MINPACK 达标数从 649/840 提高到 765/840，总评估次数减少 31.1%。纯标量 BBOB 的 960 组结果保持一致。[数学推导](../docs/theory.zh-CN.md) · [对照与复现](feedback.zh-CN.md)
+
+- **[相机校准](real_world/README.md)**。固定三维地标，联合校准 16 台相机的 144 个参数。训练误差平方和减半所需评估次数的中位数为 JANUS 47 次、普通 TRF 和 DFO-LS 各 146 次。若已知每条观测对应的相机，稀疏 TRF 只需 11 次。
+- **[无人机离线定位](flight/README.md)**。21 次飞行共 100 个窗口，每个窗口拟合 63 个参数。每窗 630 次评估时，JANUS 在全部 21 次飞行上的三维定位误差都低于 CMA-ES，平均均方根误差从 1.204 米降至 0.593 米。TRF 和 DFO-LS 均为 0.578 米。
+- **[NIST 实测曲线](real_world/results/nist_summary.csv)**。18 个模型、各两组初值，每次最多评估维度的 100 倍。以平方和不超过认证值的 101% 为标准，JANUS 达标率为 67.8%，CMA-ES 为 42.8%，TRF 和 DFO-LS 均为 97.2%。低维平滑拟合优先考虑专用求解器。
+
+每次调用均使用全部训练观测，数值差分也计入预算。JANUS、DFO-LS 与 TRF 读取带符号误差，CMA-ES 读取平方和。评估次数与[实际耗时](flight/results/timings.csv)分别统计。各上游集成的默认配置和评估方式有所不同。
+
+## 历史版本
 
 [0.3.7 局部修正与探索](feedback.zh-CN.md) · [0.3.5 统一局部模型](projection.zh-CN.md) · [0.3.4 高维残差搜索](low-rank.zh-CN.md) · [0.3.3 多参数联合试探](joint-search.zh-CN.md) · [0.3.2 自适应重启实验](restarts.zh-CN.md) · [查看 0.3.1 的 BBOB、MINPACK 与回归结果](validation.zh-CN.md)
+
+## JANUS 0.3.0 本地验收
 
 本次比较以 [JANUS 主线 00b348c](https://github.com/hongyuanyu/JANUS/tree/00b348c301ddd93e4de44dec3df05753a8c9c010) 的 NumPy 版为基准。所有性能结果来自本机合成任务，未使用真实相机或无人机。pycma PR #404 的实验与本次评估分开。
 

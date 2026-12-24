@@ -37,11 +37,10 @@ def _observed_svd(matrix, source):
     return u[:, :rank], s[:rank], vt[:rank]
 
 
-def _independent(points):
-    """Certify affine independence cheaply. An inconclusive test falls back to SVD."""
-    edges = points[1:] - points[0]
-    gram = edges @ edges.T
-    gram.flat[::len(points)] -= max(points.shape) * np.finfo(gram.dtype).eps * np.trace(gram)
+def _certifies_full_column_rank(matrix):
+    """A shifted Gram test can certify independence. Otherwise use the SVD."""
+    gram = matrix.T @ matrix
+    gram.flat[::len(gram) + 1] -= max(matrix.shape) * np.finfo(gram.dtype).eps * np.trace(gram)
     try:
         np.linalg.cholesky(gram)
         return True
@@ -94,7 +93,7 @@ def fit_projected(points, errors):
     delta -= weights @ delta
     change -= weights @ change
     full = False
-    if len(points) <= points.shape[1] and _independent(points):
+    if len(points) <= points.shape[1] and _certifies_full_column_rank((points[1:] - points[0]).T):
         # Both matrices span or lie in the hyperplane normal to weights.
         # The minimum-norm coefficients already belong to that hyperplane.
         basis, response = delta, change
@@ -151,21 +150,26 @@ class Geometry:
         result.auto = max(1e-6, uncertainty) * (result.values.sum() / d)
         return result
 
-    def _denominator(self, damping):
+    def _spectrum(self, damping):
         lam = self.auto if damping == "auto" else damping
-        return self.values + lam, lam
+        axes, denom = self.axes, self.values + lam
+        if lam == 0:
+            # Use the numerical range of the metric for the Moore-Penrose inverse.
+            keep = denom > self.axes.shape[1] * np.finfo(denom.dtype).eps * denom.max()
+            axes, denom = axes[keep], denom[keep]
+        if not denom.size or np.any(denom <= 0) or not np.isfinite(denom).all():
+            raise np.linalg.LinAlgError("No usable curvature")
+        return axes, denom, lam
 
     def step(self, gradient, damping):
-        """For a residual fit the gradient lies in the span of the rows of J."""
-        denom, _ = self._denominator(damping)
-        if np.any(denom <= 0) or not np.isfinite(denom).all():
-            raise np.linalg.LinAlgError("Singular local model")
-        return -self.axes.T @ ((self.axes @ gradient) / denom)
+        """Take the minimum-norm step in the supported directions."""
+        axes, denom, _ = self._spectrum(damping)
+        return -axes.T @ ((axes @ gradient) / denom)
 
     def _variances(self, damping, trace):
-        denom, lam = self._denominator(damping)
-        missing = self.axes.shape[1] - len(self.values)
-        if np.any(denom <= 0) or not np.isfinite(denom).all() or (missing and lam <= 0):
+        axes, denom, lam = self._spectrum(damping)
+        missing = axes.shape[1] - len(denom)
+        if missing and lam == 0:
             raise np.linalg.LinAlgError("Singular exploration metric")
         # Relative weights avoid overflow when the curvature is very small.
         weights = (lam if missing else denom.min()) / denom
@@ -205,21 +209,19 @@ def fit_scalar(points, scores, ridge):
     z = delta / radius
     gram = z @ z.T
     trend = np.column_stack((z, 0.5 * np.diag(gram)))
-    # Certify full column rank cheaply when the trend is well conditioned.
-    # The shift leaves room for roundoff in the Gram matrix. Near a rank
-    # deficiency, decide on the original matrix with the usual SVD tolerance.
-    normal = trend.T @ trend
-    normal.flat[::d + 2] -= n * np.finfo(normal.dtype).eps * np.trace(normal)
-    try:
-        np.linalg.cholesky(normal)
-    except np.linalg.LinAlgError:
-        if np.linalg.matrix_rank(trend) < d + 1:
-            return None
+    if not _certifies_full_column_rank(trend) and np.linalg.matrix_rank(trend) < d + 1:
+        return None
     system = np.zeros((n + d + 1, n + d + 1))
     system[:n, :n] = 0.5 * gram**2 + (ridge / n) * np.eye(n)
     system[:n, n:] = trend
     system[n:, :n] = trend.T
-    coeff = np.linalg.solve(system, np.r_[y, np.zeros(d + 1)])
+    rhs = np.r_[y, np.zeros(d + 1)]
+    # At zero ridge the anchor contributes a zero row and column. The
+    # minimum-norm solve also handles repeated sites without adding jitter.
+    if ridge == 0:
+        coeff = np.linalg.lstsq(system, rhs, rcond=None)[0]
+    else:
+        coeff = np.linalg.solve(system, rhs)
     hess = z.T @ (coeff[:n, None] * z) + coeff[-1] * np.eye(d)
     geo = Geometry.from_metric(hess / radius**2)
     peak = geo.values.max()

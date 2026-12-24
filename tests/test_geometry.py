@@ -71,3 +71,35 @@ def test_local_quadratic_uses_only_positive_curvature_and_is_offset_invariant():
         assert np.all(geo.values >= 0)
         np.testing.assert_allclose(x[y.argmin()] + geo.step(g, "auto"), .25, atol=2e-6)
     assert fit_scalar(x, y * 0, 1.) is None
+
+
+def test_unregularized_quadratic_recovers_the_vertex_with_repeated_measurements():
+    # Three sites determine the parabola. Repeating a site gives its mean score.
+    x = np.array([[-1.], [0.], [1.], [1.]])
+    y = (x[:, 0] - .25)**2
+    y[2:] += [-.1, .1]
+    g, geo = fit_scalar(x, y, ridge=0.)
+    np.testing.assert_allclose(x[y.argmin()] + geo.step(g, 0.), [.25], atol=1e-12)
+
+
+def test_unregularized_quadratic_uses_minimum_curvature_correction():
+    # On the coordinate axes no observation determines the mixed coefficient.
+    # The minimum-norm fit sets it to zero and recovers the diagonal bowl.
+    x = np.array([[0., 0.], [-1., 0.], [1., 0.], [0., -1.], [0., 1.]])
+    center = np.array([.2, -.3])
+    y = (x - center)**2 @ [1., 4.]
+    g, geo = fit_scalar(x, y, ridge=0.)
+    np.testing.assert_allclose(x[y.argmin()] + geo.step(g, 0.), center, atol=1e-12)
+
+
+@pytest.mark.parametrize("channels", [1, 2, 4])
+def test_undamped_step_ignores_unreachable_channels(channels):
+    jac = np.zeros((channels, 4))
+    jac[0] = [1., -2., 3., -4.]
+    residual = np.arange(1., channels + 1.)
+    geo = Geometry.from_jacobian(jac, 0.)
+    step = geo.step(jac.T @ residual, 0.)
+    np.testing.assert_allclose(step, -np.linalg.pinv(jac) @ residual, atol=1e-12)
+    # An inverse covariance still requires damping in the null space.
+    with pytest.raises(np.linalg.LinAlgError):
+        geo.covariance(0., 1.)

@@ -1,70 +1,59 @@
-# JANUS 性能与复现
+# JANUS 基准测试
 
-## 评估预算有限时如何选算法
+[返回首页](../README.zh-CN.md) · [English](README.md) · [版本记录](../CHANGELOG.md)
 
-0.3.7 用[投影模型](../docs/projected-model.zh-CN.md)从已经观测到的方向估计修正步。每代拟合一次，只有刷新历史最优值才继续修正。与 0.3.5 相比，MINPACK 达标数从 649/840 提高到 765/840，总评估次数减少 31.1%。纯标量 BBOB 的 960 组结果保持一致。[数学推导](../docs/theory.zh-CN.md) · [对照与复现](feedback.zh-CN.md)
+## 搜索过程
 
-- **[相机校准](real_world/README.md)**。固定三维地标，联合校准 16 台相机的 144 个参数。训练误差平方和减半所需评估次数的中位数为 JANUS 47 次、普通 TRF 和 DFO-LS 各 146 次。若已知每条观测对应的相机，稀疏 TRF 只需 11 次。
-- **[无人机离线定位](flight/README.md)**。21 次飞行共 100 个窗口，每个窗口拟合 63 个参数。每窗 630 次评估时，JANUS 在全部 21 次飞行上的三维定位误差都低于 CMA-ES，平均均方根误差从 1.204 米降至 0.593 米。TRF 和 DFO-LS 均为 0.578 米。
-- **[NIST 实测曲线](real_world/results/nist_summary.csv)**。18 个模型、各两组初值，每次最多评估维度的 100 倍。以平方和不超过认证值的 101% 为标准，JANUS 达标率为 67.8%，CMA-ES 为 42.8%，TRF 和 DFO-LS 均为 97.2%。低维平滑拟合优先考虑专用求解器。
+以下动图用 JANUS 0.4.0 求解正则化最小二乘问题。两种方法使用相同的初始样本和 CMA-ES 实现。JANUS 还会利用每一项平方误差，对照组关闭候选点替换。当前最佳目标值与理论最小值相差不超过 0.001 即为达标。
 
-每次调用均使用全部训练观测，数值差分也计入预算。JANUS、DFO-LS 与 TRF 读取带符号误差，CMA-ES 读取平方和。评估次数与[实际耗时](flight/results/timings.csv)分别统计。各上游集成的默认配置和评估方式有所不同。
+| 十维问题，每组最多评估 400 次 | 达标组数 | 首次达标所需的评估次数中位数 |
+| --- | ---: | ---: |
+| JANUS | 21/21 | 41 |
+| CMA-ES | 20/21 | 357 |
 
-## 历史版本
+[首页动图](../assets/janus.gif)展示第 1 和第 10 个参数的变化。图中随机种子为 0，两种方法分别在第 41 次和第 346 次评估时达标。[逐组结果](../assets/janus-seeds.csv)覆盖随机种子 0 至 20。空白表示未达标，计算中位数时排在所有达标组之后。
 
-[0.3.7 局部修正与探索](feedback.zh-CN.md) · [0.3.5 统一局部模型](projection.zh-CN.md) · [0.3.4 高维残差搜索](low-rank.zh-CN.md) · [0.3.3 多参数联合试探](joint-search.zh-CN.md) · [0.3.2 自适应重启实验](restarts.zh-CN.md) · [查看 0.3.1 的 BBOB、MINPACK 与回归结果](validation.zh-CN.md)
+[![左侧是 100 维搜索的三维投影，右侧依次显示目标值与最优值的差距、各参数的误差和当代候选点排名。](../assets/search_3d.gif)](../examples/search_3d.py)
 
-## JANUS 0.3.0 本地验收
+在 100 维问题中，两种方法从相同的 17 个样本起步。左侧轨迹将历代最优解投影到同一组三个主成分上。右侧三项指标都按原始的 100 维参数计算。[算法原理动图](../assets/how_janus_works.gif)展示了这次搜索中第 10 至 12 代的模型更新过程。
 
-本次比较以 [JANUS 主线 00b348c](https://github.com/hongyuanyu/JANUS/tree/00b348c301ddd93e4de44dec3df05753a8c9c010) 的 NumPy 版为基准。所有性能结果来自本机合成任务，未使用真实相机或无人机。pycma PR #404 的实验与本次评估分开。
+在仓库根目录运行以下命令即可复现。本次使用 Python 3.12、NumPy 2.5.5、Optuna 4.5.0、cmaes 0.13.1，BLAS 使用单线程。
 
-## 使用方式
-
-在安装包所在目录执行 `python -m pip install "janus_optuna-0.3.0-py3-none-any.whl[so]"`，或解压源码后在源码目录执行 `python -m pip install ".[so]"`。
-
-```python
-from janus_optuna import minimize
-
-result = minimize(lambda x: [x[0] + x[1] - 3, x[0] - x[1] - 1],
-                  bounds=[(-5, 5), (-5, 5)], max_evals=100, seed=0)
-print(result.x, result.fun, result.nfev)
+```bash
+python -m pip install ".[examples]"
+python -m examples.convergence
+python -m examples.search_3d
+python -m examples.how_janus_works
 ```
 
-已验证上述示例输出最优点 [2, 1]，平方和为 0，调用 100 次。随机种子可省略。直接入口支持一维及以上的连续有界参数。需要整数、对数空间、分布式搜索或多目标选择时，分别使用 Optuna 或 Ray Tune 接口。
+三维图的布局参考了 Architect Labs 的 [Redwood](https://architectlabs.com/blog/redwood) 和 [Frostbite](https://architectlabs.com/blog/frostbite)。
 
-- **带符号残差**会保留方向。目标为向量平方和，分量的含义与顺序应保持一致。平方和较小时仍保留浮点精度。
-- **标量**可为负数。连续变量自动尝试局部二次拟合，样本不足时使用线性拟合。该入口不会把一个总分解释为用户提供的误差分量。
-- **默认参数**根据历史窗口中的观测数量、参数和残差维度决定何时拟合。阻尼随曲率和模型误差变化。高维时按矩阵形状自动选择求解路径。[参数说明](../docs/residuals.zh-CN.md)
+## 实测数据
 
-## 配对实验
+下表是 JANUS 0.3.7 已记录的实验结果。JANUS、DFO-LS 和信赖域反射法（TRF）使用带符号的残差，CMA-ES 使用残差平方和。数值差分所需的评估也计入预算。
 
-两个版本均使用 `JanusSampler(seed=seed)`，每组评估预算、阈值和首个样本一致。正式复验使用 1601–1620 共 20 个新种子。开发阶段已使用同类任务的其他种子。未达标按无穷大计入首次达标中位数。RGB 的三种尺度重复使用同一问题。噪声实验按搜索过程中实际访问过的点计算无噪声误差，算法只收到加噪观测。
+| 任务 | 评估上限 | JANUS | CMA-ES | DFO-LS | 普通 TRF |
+| --- | --- | ---: | ---: | ---: | ---: |
+| [相机校准](real_world/results/bal_summary.csv)，验证集重投影误差 ↓ | 144 次 | 4.823 像素 | 10.084 像素 | 9.614 像素 | 10.084 像素 |
+| [无人机离线定位](flight/results/summary.csv)，平均定位误差 ↓ | 每窗 630 次 | 0.593 米 | 1.204 米 | 0.578 米 | 0.578 米 |
+| [NIST 曲线拟合](real_world/results/nist_summary.csv)，达标率 ↑ | 维度的 100 倍 | 67.8% | 42.8% | 97.2% | 97.2% |
 
-| 任务 | 预算 | 0.2 达标数 | 0.3 达标数 | 0.3 达标中位次数 |
-|---|---:|---:|---:|---:|
-| RGB 原单位 | 260 | 0 | 20 | 51 |
-| RGB 残差乘 0.001 | 260 | 0 | 20 | 51 |
-| RGB 残差乘 1,000 | 260 | 20 | 20 | 51 |
-| 非线性 RGB | 260 | 0 | 20 | 71 |
-| 带测量噪声的 RGB | 260 | 0 | 20 | 51 |
-| 椭球，带符号残差 | 420 | 0 | 20 | 73 |
-| 分块 Rosenbrock，带符号残差 | 650 | 0 | 19 | 496 |
-| 非负分项损失 | 240 | 2 | 20 | 41 |
-| 平移球函数，标量 | 350 | 0 | 20 | 41 |
-| 对数参数 | 250 | 0 | 20 | 55 |
-| 旋转椭球，标量 | 700 | 0 | 0 | — |
-| 分块 Rosenbrock，标量 | 700 | 0 | 0 | — |
-| 多峰函数，标量 | 500 | 0 | 0 | — |
-| 欠定线性拟合 | 320 | 15 | 20 | 71 |
+相机校准联合拟合 16 台相机的 144 个参数，使用 41,851 个留出观测计算均方根误差。已知稀疏结构时，稀疏 TRF 达到 4.632 像素。无人机定位覆盖 21 次飞行的 100 个时间窗，按飞行统计三维均方根误差再取平均。NIST 的 18 个模型各有两组初值，残差平方和不超过认证值的 101% 即为达标。
 
-共 280 对运行，达标数从 37 增至 219。固定预算内，新版有 263 对取得更低的最佳误差，另 17 对误差更高。退步全部集中在三个双方都未达标的标量难例。这批任务偏重连续参数和可利用残差的问题，不能据此估计任意业务的达标率。
+[相机与 NIST 实验](real_world/README.md) · [无人机实验](flight/README.md) · [运行耗时](flight/results/timings.csv)
 
-[阈值与配对汇总](results/summary.csv) · [0.2 逐例数据](results/baseline_020.csv) · [0.3 逐例数据](results/janus_030.csv) · [实验定义与复现](README.md)
+## 测试当前安装的版本
 
-## 耗时和多目标检查
+先在仓库根目录安装 JANUS。下列命令会安装额外的测试依赖，将结果放在独立目录中。
 
-按每个任务 160 次评估、5 个种子的中位数计算，完整流程包括 Optuna、种群更新和低成本线性目标函数。500 个参数、50 个残差时，耗时从 2.371 秒降为 1.528 秒，减少约 35.6%。100 维从 0.238 秒降为 0.219 秒。10 维两版都约 0.035 秒。仿真成本高时，减少评估次数通常更重要。[旧版计时](results/wall_old.csv) · [新版计时](results/wall_new.csv)
+```bash
+python -m pip install scipy coco-experiment
+python benchmarks/bbob.py --output runs/bbob
+python benchmarks/bbob.py cma --output runs/bbob
+python benchmarks/coupled.py --output runs
+python benchmarks/minpack.py --output runs/minpack.csv
+python benchmarks/low_rank.py --output runs/low-rank
+python benchmarks/nonzero.py runs/nonzero.csv
+```
 
-另一项测试只计一次模型拟合及四批各八个引导样本。1,135 个参数、111 个残差、300 个历史点时，11 次中位耗时从 899.27 毫秒降至 16.61 毫秒。这项计时不含目标函数、宿主优化器和存储。[局部计算旧版](results/timing_old.csv) · [局部计算新版](results/timing_new.csv)
-
-悬臂梁示例用 30 个种子，每次运行 300 次。新旧 JANUS 的最小可行相对质量在五位小数上完全相同，均值 0.69008。原生 NSGA-II 的均值 0.68339，更低。JANUS 与原生方法比较，7 胜、9 平、14 负。这个任务尚未看出收益。[旧版结果](results/beam_old.csv) · [新版结果](results/beam_new.csv)
+BBOB 和旋转函数只返回总分。MINPACK 对比标量与残差反馈。最后两个脚本分别测试具有低维结构和最低损失非零的情形。[历次对照实验、脚本与原始数据](https://github.com/hongyuanyu/JANUS/tree/22baab09f2e61b27ac975c5b65b8e030d34eac80/benchmarks)

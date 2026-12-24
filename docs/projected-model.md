@@ -1,10 +1,10 @@
 # A unified local model for JANUS
 
-[中文](projected-model.zh-CN.md) · [Theorems and counterexamples](theory.md) · [Validation](../benchmarks/feedback.md) · [Usage](residuals.md)
+[中文](projected-model.zh-CN.md) · [Theorems and counterexamples](theory.md) · [Validation](../benchmarks/README.md) · [Usage](residuals.md)
 
 The same coefficients describe a parameter displacement and the residual change predicted by the observations. A small window can support a step in the sampled subspace. As the observations span the parameter space, the same model identifies a full Jacobian.
 
-Version 0.3.7 reuses the projected model from [0.3.5](../benchmarks/projection.md) for continuous single-objective search with signed residuals. It uses measured improvements to decide when to refine a proposal.
+For continuous single-objective search, JANUS uses signed residuals to propose a step and the measured improvement to decide whether to refine it.
 
 ## 1. Local coordinates
 
@@ -104,7 +104,7 @@ The first pair consists of the weighted reference and the first evaluated propos
 
 A sequential proposal earns another evaluation only when it strictly improves the best score observed so far. Counting the first proposal, at most $`\lfloor N/2\rfloor`$ slots in the default population are used for local steps. A miss, a missing result or an order mismatch leaves the remaining samples intact. An explicit candidate fraction or multiple sampler workers disable sequential corrections. Once the fit spans parameter space, guided samples default to the bounded first proposal as their center. Native CMA-ES samples still use the distribution mean.
 
-The evaluation budget stays fixed. Noisy scores can still misrank candidates. For affine residuals the secant correction acts as two successive orthogonal projections, as shown in the [theory note](theory.md). See also the [paired results and failure cases](../benchmarks/feedback.md).
+The evaluation budget stays fixed. Noisy scores can still misrank candidates. For affine residuals the secant correction acts as two successive orthogonal projections, as shown in the [theory note](theory.md). See also the [paired results and failure cases](../benchmarks/README.md).
 
 ## 6. Implementation and tests
 

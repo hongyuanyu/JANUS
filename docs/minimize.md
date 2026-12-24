@@ -55,7 +55,7 @@ Sequential search can use a new record to refine the next candidate within the s
 
 The [color calibration example](../examples/batch_calibration.py) starts from an identity matrix and fits 72 channel errors across 24 synthetic RGB patches. Run `python examples/batch_calibration.py` from the project root.
 
-## Upgrading from 0.3.7
+## Optuna settings
 
 The original `from janus_optuna import minimize` and `.[so]` installation commands still work. Existing Optuna sampler settings remain valid. To group advanced settings, use `JanusOptions`. Most studies need only a seed.
 

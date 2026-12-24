@@ -126,7 +126,8 @@ def case(spec):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("method", choices=("0.3.3", "0.3.4", "0.3.5", "0.3.6", "0.3.7", "trf"))
+    parser.add_argument("method", nargs="?", default=janus_optuna.__version__,
+                        choices=("trf", janus_optuna.__version__))
     parser.add_argument("--workers", type=int, default=6)
     parser.add_argument("--start", type=int, default=8101)
     parser.add_argument("--output", type=Path, default=Path("."))

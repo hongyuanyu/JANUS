@@ -1,7 +1,7 @@
 """Render the live single-objective JANUS example in the README.
 
 Run python -m examples.how_janus_works from the project root. The plots use
-the first 21 generations of the JANUS arm of examples.search_3d.
+the first 12 generations of the JANUS arm of examples.search_3d.
 """
 
 from dataclasses import dataclass
@@ -24,7 +24,7 @@ else:
 
 
 WIDTH, HEIGHT = 1520, 750
-LAST = 21
+LAST = 12
 REFINE, EXPLORE, HOST = COLORS[0], SHARED, COLORS[1]
 HISTORY = LinearSegmentedColormap.from_list("residuals", ["#EEF4FF", "#76ABED", "#2444A5"])
 HISTORY.set_bad("#F2F5FB")
@@ -223,18 +223,18 @@ def population(ax, batch, stage, step, done, next_fit):
 def scores(fig, batches, gaps, count, evaluating):
     chart = fig.add_axes([1110 / WIDTH, 250 / HEIGHT, 362 / WIDTH, 271 / HEIGHT])
     origin = (batches[0].generation - 2) * POPULATION
-    chart.set(yscale="log", xlim=(origin - 2, len(gaps) + 3), ylim=(2e-5, 1.3))
+    chart.set(yscale="log", xlim=(origin - 2, len(gaps) + 3), ylim=(1e-8, 1.3))
     chart.set_xticks([(b.generation - 1) * POPULATION + 1 for b in batches if b.refined])
-    chart.set_yticks([1, 1e-2, 1e-4])
+    chart.set_yticks([1, 1e-3, 1e-6, 1e-8])
     chart.minorticks_off()
     chart.set_axisbelow(True)
     chart.grid(axis="y", lw=.8, color=GRID)
     chart.spines[:].set_visible(False)
     chart.tick_params(length=0, colors=MUTED, labelsize=12, pad=6)
     chart.set_xlabel("Evaluations", fontsize=13, color=MUTED, labelpad=8)
-    chart.axhspan(2e-5, TARGET, color="#EFF9F7", zorder=0)
+    chart.axhspan(1e-8, TARGET, color="#EFF9F7", zorder=0)
     chart.axhline(TARGET, color=HOST, ls=(0, (4, 3)), lw=1)
-    chart.text(origin + 3, TARGET / 2.5, "Target ≤ 10⁻³", color=HOST, size=12)
+    chart.text(origin + 3, TARGET / 5, "Target ≤ 10⁻³", color=HOST, size=12)
     sources = np.array([HOST] * POPULATION + [c for b in batches for c in b.sources])
     x = np.arange(origin + 1, count + 1)
     chart.step(x, np.minimum.accumulate(gaps[:count])[origin:], color=INK,

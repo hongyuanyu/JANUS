@@ -8,6 +8,7 @@ the square gives (1+w)*(x-w/(1+w))^2 + w/(1+w). The analytic minimum is
 only used to score the traces, never to generate or select candidates.
 """
 
+import csv
 from pathlib import Path
 
 import numpy as np
@@ -52,8 +53,11 @@ def run(seed: int, *, baseline: bool, weights=WEIGHTS, budget=BUDGET, startup=ST
         raise RuntimeError("JANUS generated no Gauss-Newton candidates")
     trials = study.get_trials(deepcopy=False)
     points = np.array([[t.params[f"x{i}"] for i in range(len(weights))] for t in trials])
-    best = np.minimum.accumulate([trial.value for trial in trials])
-    return best - np.mean(weights / (1 + weights)), points
+    # Completing the square avoids subtracting nearly equal objective values
+    # when the best trial is already at the optimum.
+    error = points - weights / (1 + weights)
+    gaps = np.mean((1 + weights) * error**2, axis=1)
+    return np.minimum.accumulate(gaps), points
 
 
 def benchmark():
@@ -149,6 +153,11 @@ def main():
 
     output = Path("assets/janus.gif")
     output.parent.mkdir(exist_ok=True)
+    with output.with_name("janus-seeds.csv").open("w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f, lineterminator="\n")
+        writer.writerow(["seed", "janus_first_hit", "cmaes_first_hit"])
+        for seed, pair in zip(SEEDS, hits):
+            writer.writerow([seed, *(n if n <= BUDGET else None for n in pair)])
     fig = Figure(figsize=(12, 4.35), dpi=100, facecolor=BG)
     FigureCanvasAgg(fig)
     writer = PillowWriter(fps=12)

@@ -1,6 +1,6 @@
-# AI for Science with JANUS
+# Cooling curves and cantilever design
 
-[Back to JANUS](../README.md) · [中文](ai-for-science.zh-CN.md) · [RSI research proposal](rsi.md)
+[Back to JANUS](../README.md) · [中文](ai-for-science.zh-CN.md)
 
 Fit a cooling curve from five temperature readings or search for a lighter beam under a deflection limit. Run the commands from the root of the repository or the unpacked source release.
 
@@ -13,7 +13,7 @@ python -m pip install .
 python examples/cooling.py
 ```
 
-The script prints the estimated ambient temperature, cooling time constant and root mean squared error. For a spectral fit, record one signed residual per wavelength. Keep the order fixed across trials.
+The script prints the estimated ambient temperature, cooling time constant and root mean squared error.
 
 ## Design a lighter cantilever
 
@@ -30,7 +30,7 @@ python examples/beam_design.py
 
 For relative width $w$ and height $h$ in $[0.5, 2]$, relative mass is $wh$ and relative tip deflection is $1/(wh^3)$. With deflection capped at its original value, the minimum relative mass is $2^{-2/3}$. The theoretical maximum mass reduction in this model is **37.0%**.
 
-Change the limit in the [notebook](../examples/beam_design.ipynb) to select another design from the same run. For local use, install Matplotlib and open it in Jupyter. In [Colab](https://colab.research.google.com/github/hongyuanyu/JANUS/blob/main/examples/beam_design.ipynb), upload `janus_optuna-0.4.0.tar.gz` to the runtime before running the cells.
+Change the limit in the [notebook](../examples/beam_design.ipynb) to select another design from the same run. Open it locally in Jupyter with Matplotlib installed or [run it in Colab](https://colab.research.google.com/github/hongyuanyu/JANUS/blob/main/examples/beam_design.ipynb). The setup cell uses the current GitHub source when no local copy is present.
 
 ### Beam design comparison
 
@@ -46,13 +46,3 @@ The [comparison script](../examples/beam_design.py) runs NSGA-II with and withou
 | JANUS | 0.68935 | 10/10 |
 
 The means were close. Compared with NSGA-II alone, JANUS found a lighter beam in **3** pairs, tied in **3** and found a heavier beam in **4**. The 28.8% reduction shown above is relative to the original beam. These runs used Python 3.12, Optuna 4.5.0 and NumPy 2.5.5.
-
-## Other scientific applications
-
-The studies below used Optuna. The last column suggests signals for future JANUS experiments.
-
-| Domain | Published use of Optuna | Signal to try with JANUS |
-| --- | --- | --- |
-| Materials science | Tuning a graph network for organic material band gaps. [Study](https://www.sciencedirect.com/science/article/abs/pii/S0927025623000575) | Squared prediction errors on a fixed set of materials |
-| Astrophysics | Estimating active galactic nuclei redshifts from images. [PICZL](https://doi.org/10.1051/0004-6361/202452361) | Validation losses by redshift bin |
-| Thermal modeling | Calibrating building energy-balance coefficients. [Study](https://doi.org/10.1016/j.jobe.2025.114392) | Squared temperature residuals by observation time |

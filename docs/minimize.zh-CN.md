@@ -55,7 +55,7 @@ print(result.x, result.nfev, result.stop_reason)
 
 [颜色校准示例](../examples/batch_calibration.py)从单位矩阵出发，同时计算 24 个合成色块的 72 个通道误差。在仓库根目录运行 `python examples/batch_calibration.py`。
 
-## 从 0.3.7 升级
+## Optuna 设置
 
 原来的 `from janus_optuna import minimize` 和 `.[so]` 安装方式继续有效。Optuna 采样器仍然接受旧的高级参数，新代码可把它们集中放进 `JanusOptions`。无需调整时只传种子即可。
 
